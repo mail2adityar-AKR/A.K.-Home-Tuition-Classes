@@ -15,6 +15,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PlayCircle,
+  Save,
   Search,
   User,
   Video,
@@ -31,7 +32,8 @@ import {
 } from 'recharts';
 import { useLMS } from '../../context/LMSContext';
 import { CONTACT_INFO } from '../../data/assets';
-import type { Quiz, SubjectName } from '../../types/lms';
+import { isValidPhone } from '../../services/lmsRepository';
+import type { BoardType, Course, Quiz, Student } from '../../types/lms';
 import {
   BrandImage,
   downloadSampleStudyMaterial,
@@ -66,7 +68,12 @@ const NAV_ITEMS: { id: StudentTab; label: string; icon: React.ReactNode }[] = [
 
 export const StudentPortal: React.FC = () => {
   const {
-    currentUser,
+    students,
+    activeStudent,
+    activeStudentId,
+    setActiveStudentId,
+    updateStudent,
+    subjects,
     logout,
     courses,
     lectures,
@@ -83,13 +90,19 @@ export const StudentPortal: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  // Course details modal
+  const [courseDetail, setCourseDetail] = useState<Course | null>(null);
+
+  // Live class filter
+  const [liveScope, setLiveScope] = useState<'my-class' | 'all'>('my-class');
+
   // Recorded lecture state
   const publishedLectures = useMemo(() => lectures.filter((l) => l.published), [lectures]);
   const [activeLectureId, setActiveLectureId] = useState<string>(publishedLectures[0]?.id || '');
   const [lectureSearch, setLectureSearch] = useState('');
 
   // Study material filter
-  const [materialSubject, setMaterialSubject] = useState<'All' | SubjectName>('All');
+  const [materialSubject, setMaterialSubject] = useState<string>('All');
 
   // Active quiz
   const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
@@ -97,33 +110,86 @@ export const StudentPortal: React.FC = () => {
   // Unlock modal
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
 
-  const enrolledCourses = useMemo(
-    () => courses.filter((c) => c.published && c.enrolledByDemoStudent),
-    [courses]
+  // Profile editor state
+  const [profileDraft, setProfileDraft] = useState(() => ({
+    name: activeStudent?.name || '',
+    parentName: activeStudent?.parentName || '',
+    phone: activeStudent?.phone || '',
+    email: activeStudent?.email || '',
+    classLevel: activeStudent?.classLevel || 10,
+    board: (activeStudent?.board || 'CBSE') as BoardType,
+    mode: (activeStudent?.mode || 'Online') as Student['mode'],
+  }));
+  const [profileError, setProfileError] = useState('');
+
+  const syncProfileDraft = (stu?: Student) => {
+    if (!stu) return;
+    setProfileDraft({
+      name: stu.name,
+      parentName: stu.parentName,
+      phone: stu.phone,
+      email: stu.email,
+      classLevel: stu.classLevel,
+      board: stu.board,
+      mode: stu.mode,
+    });
+    setProfileError('');
+  };
+
+  // Dynamic enrollment derived from Admin-managed Student.enrolledCourseIds
+  const enrolledCourseIds = useMemo(
+    () => new Set(activeStudent?.enrolledCourseIds ?? []),
+    [activeStudent]
   );
 
+  const enrolledCourses = useMemo(
+    () => courses.filter((c) => c.published && enrolledCourseIds.has(c.id)),
+    [courses, enrolledCourseIds]
+  );
+
+  const isLectureLocked = (courseId: string): boolean => !enrolledCourseIds.has(courseId);
+
   const unlockedLectures = useMemo(
-    () => publishedLectures.filter((l) => !l.locked),
-    [publishedLectures]
+    () => publishedLectures.filter((l) => enrolledCourseIds.has(l.courseId)),
+    [publishedLectures, enrolledCourseIds]
   );
 
   const completedCount = unlockedLectures.filter((l) => completedLectureIds.includes(l.id)).length;
   const overallProgress =
     unlockedLectures.length > 0 ? Math.round((completedCount / unlockedLectures.length) * 100) : 0;
 
+  // Sort lectures so enrolled course lectures appear first
+  const orderedLectures = useMemo(() => {
+    const unlocked = publishedLectures.filter((l) => enrolledCourseIds.has(l.courseId));
+    const locked = publishedLectures.filter((l) => !enrolledCourseIds.has(l.courseId));
+    return [...unlocked, ...locked];
+  }, [publishedLectures, enrolledCourseIds]);
+
   const filteredLectures = useMemo(() => {
-    if (!lectureSearch.trim()) return publishedLectures;
+    if (!lectureSearch.trim()) return orderedLectures;
     const q = lectureSearch.toLowerCase();
-    return publishedLectures.filter(
+    return orderedLectures.filter(
       (l) =>
         l.title.toLowerCase().includes(q) ||
         l.chapterTitle.toLowerCase().includes(q) ||
         l.teacher.toLowerCase().includes(q)
     );
-  }, [publishedLectures, lectureSearch]);
+  }, [orderedLectures, lectureSearch]);
 
-  const activeLectureIdx = publishedLectures.findIndex((l) => l.id === activeLectureId);
-  const activeLecture = publishedLectures[activeLectureIdx] || publishedLectures[0];
+  const activeLectureIdx = orderedLectures.findIndex((l) => l.id === activeLectureId);
+  const activeLecture = activeLectureIdx >= 0 ? orderedLectures[activeLectureIdx] : orderedLectures[0];
+
+  const visibleLiveClasses = useMemo(() => {
+    if (liveScope === 'all' || !activeStudent) return liveClasses;
+    return liveClasses.filter(
+      (lc) => lc.classLevel === activeStudent.classLevel
+    );
+  }, [liveClasses, liveScope, activeStudent]);
+
+  const subjectFilterNames = useMemo(
+    () => ['All', ...subjects.map((s) => s.name)],
+    [subjects]
+  );
 
   const subjectMaterials = useMemo(
     () =>
@@ -135,17 +201,19 @@ export const StudentPortal: React.FC = () => {
 
   const progressChartData = useMemo(() => {
     return enrolledCourses.map((c) => {
-      const courseLecs = publishedLectures.filter((l) => l.courseId === c.id && !l.locked);
+      const courseLecs = publishedLectures.filter((l) => l.courseId === c.id);
       const done = courseLecs.filter((l) => completedLectureIds.includes(l.id)).length;
-      const pct = courseLecs.length > 0 ? Math.round((done / courseLecs.length) * 100) : 45;
+      const pct = courseLecs.length > 0 ? Math.round((done / courseLecs.length) * 100) : 0;
       return {
-        subject: c.subject,
+        subject: c.subject.length > 10 ? `${c.subject.slice(0, 9)}…` : c.subject,
+        fullTitle: c.title,
         completion: pct,
       };
     });
   }, [enrolledCourses, publishedLectures, completedLectureIds]);
 
   const goTab = (next: StudentTab) => {
+    if (next === 'profile') syncProfileDraft(activeStudent);
     setTab(next);
     setActiveQuiz(null);
     setMobileOpen(false);
@@ -158,10 +226,33 @@ export const StudentPortal: React.FC = () => {
 
   const handleJoinClass = (meetUrl: string, title: string) => {
     notify(
-      'Google Meet link ready (Demo)',
-      `Placeholder room for "${title}": ${meetUrl}`,
+      'External Meeting Link (Demo)',
+      `Sample Google Meet room for "${title}": ${meetUrl}`,
       'info'
     );
+  };
+
+  const handleProfileSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeStudent) return;
+    if (!profileDraft.name.trim()) {
+      setProfileError('Student name is required.');
+      return;
+    }
+    if (profileDraft.phone.trim() && !isValidPhone(profileDraft.phone)) {
+      setProfileError('Enter a valid 10-digit Indian phone number.');
+      return;
+    }
+    setProfileError('');
+    updateStudent(activeStudent.id, {
+      name: profileDraft.name.trim(),
+      parentName: profileDraft.parentName.trim(),
+      phone: profileDraft.phone.trim(),
+      email: profileDraft.email.trim(),
+      classLevel: profileDraft.classLevel,
+      board: profileDraft.board,
+      mode: profileDraft.mode,
+    });
   };
 
   const renderSidebarContent = (isMobile: boolean) => (
@@ -172,7 +263,7 @@ export const StudentPortal: React.FC = () => {
             <p className="font-display text-sm font-extrabold text-royal-700 truncate">
               {CONTACT_INFO.shortName}
             </p>
-            <p className="text-[11px] text-slate-500 truncate">Student LMS · Demo</p>
+            <p className="text-[11px] text-slate-500 truncate">Student LMS · Interactive Demo</p>
           </div>
         )}
         {isMobile ? (
@@ -238,7 +329,7 @@ export const StudentPortal: React.FC = () => {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-slate-50 flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside
         className={`hidden lg:block sticky top-0 h-screen shrink-0 transition-[width] duration-200 ${
@@ -259,7 +350,7 @@ export const StudentPortal: React.FC = () => {
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -270,22 +361,32 @@ export const StudentPortal: React.FC = () => {
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <p className="text-xs text-slate-500 truncate">
-                Student Portal · Demo Data (Browser Storage)
+              <p className="text-[11px] text-amber-warm-700 font-semibold truncate">
+                Interactive Demo · Browser Storage Only
               </p>
-              <h1 className="text-base font-bold text-slate-900 truncate">
+              <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
                 {NAV_ITEMS.find((i) => i.id === tab)?.label}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="hidden sm:block text-right">
-              <p className="text-xs font-semibold text-slate-900 truncate max-w-[180px]">
-                {currentUser?.name}
-              </p>
-              <p className="text-[11px] text-slate-500">{currentUser?.subtitle}</p>
-            </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <select
+              aria-label="Switch demo student account"
+              value={activeStudentId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setActiveStudentId(nextId);
+                syncProfileDraft(students.find((s) => s.id === nextId));
+              }}
+              className="hidden md:block max-w-[200px] px-2.5 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-700 truncate"
+            >
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} (Class {s.classLevel})
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={logout}
@@ -298,16 +399,38 @@ export const StudentPortal: React.FC = () => {
 
         {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {/* Mobile Student Switcher */}
+          <div className="md:hidden mb-4 bg-white border border-slate-200 rounded-lg p-3 flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-600 shrink-0">Demo Student:</span>
+            <select
+              aria-label="Switch demo student account"
+              value={activeStudentId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setActiveStudentId(nextId);
+                syncProfileDraft(students.find((s) => s.id === nextId));
+              }}
+              className="flex-1 min-w-0 px-2 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-md"
+            >
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} (Class {s.classLevel})
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-6 animate-fade">
-              <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-                    Welcome back, Aarav
+                    Welcome back, {activeStudent?.name.split(' ')[0] || 'Student'}
                   </h2>
                   <p className="text-sm text-slate-600 mt-1">
-                    Class 10 · CBSE Board · Continue your revision from where you left off.
+                    Class {activeStudent?.classLevel} · {activeStudent?.board} Board ·{' '}
+                    {activeStudent?.mode}
                   </p>
                 </div>
                 <button
@@ -316,20 +439,20 @@ export const StudentPortal: React.FC = () => {
                   className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <PlayCircle className="w-4 h-4" />
-                  Continue Watching
+                  Continue Learning
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatCard
-                  label="Enrolled Courses"
+                  label="Assigned Courses"
                   value={enrolledCourses.length}
-                  helper="Class 10 CBSE core batch"
+                  helper={`Class ${activeStudent?.classLevel} · ${activeStudent?.board}`}
                   icon={<BookOpen className="w-5 h-5" />}
                   accent="royal"
                 />
                 <StatCard
-                  label="Overall Progress"
+                  label="Course Progress"
                   value={`${overallProgress}%`}
                   helper={`${completedCount} of ${unlockedLectures.length} lectures completed`}
                   icon={<BarChart3 className="w-5 h-5" />}
@@ -338,21 +461,20 @@ export const StudentPortal: React.FC = () => {
                 <StatCard
                   label="Upcoming Classes"
                   value={liveClasses.filter((l) => l.status !== 'Completed').length}
-                  helper="Via Google Meet links"
+                  helper="External Google Meet links"
                   icon={<Video className="w-5 h-5" />}
                   accent="orange"
                 />
                 <StatCard
                   label="Average Quiz Score"
                   value={quizAttempts.length > 0 ? `${avgQuizScore}%` : '—'}
-                  helper={`${quizAttempts.length} test attempt${quizAttempts.length === 1 ? '' : 's'}`}
+                  helper={`${quizAttempts.length} attempt${quizAttempts.length === 1 ? '' : 's'}`}
                   icon={<ClipboardCheck className="w-5 h-5" />}
                   accent="slate"
                 />
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* Upcoming Live Classes Preview */}
                 <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
                   <div className="flex items-center justify-between mb-4">
                     <h3 className="text-base font-bold text-slate-900">Upcoming Live Classes</h3>
@@ -384,7 +506,9 @@ export const StudentPortal: React.FC = () => {
                             <p className="text-sm font-semibold text-slate-900 mt-0.5 truncate">
                               {lc.title}
                             </p>
-                            <p className="text-xs text-slate-500 mt-0.5">{lc.teacher}</p>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              Class {lc.classLevel} · {lc.teacher}
+                            </p>
                           </div>
                           <button
                             type="button"
@@ -402,28 +526,38 @@ export const StudentPortal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Progress Bar Chart */}
                 <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
                   <h3 className="text-base font-bold text-slate-900 mb-1">Subject Completion</h3>
-                  <p className="text-xs text-slate-500 mb-4">Based on completed recorded lectures</p>
-                  <div className="h-[220px] w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={progressChartData} margin={{ top: 6, right: 8, left: -20, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                        <XAxis dataKey="subject" tick={{ fontSize: 12, fill: '#475569' }} />
-                        <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748b' }} />
-                        <Tooltip
-                          formatter={(val) => [`${val}%`, 'Completed']}
-                          contentStyle={{
-                            borderRadius: 8,
-                            border: '1px solid #e2e8f0',
-                            fontSize: 12,
-                          }}
-                        />
-                        <Bar dataKey="completion" fill="#1d4ed8" radius={[6, 6, 0, 0]} maxBarSize={48} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+                  <p className="text-xs text-slate-500 mb-4">
+                    Synced from completed lectures in your assigned courses
+                  </p>
+                  {progressChartData.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-10 text-center">
+                      No courses assigned yet. Assign a course in Admin Demo → Manage Students.
+                    </p>
+                  ) : (
+                    <div className="h-[220px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={progressChartData}
+                          margin={{ top: 6, right: 8, left: -20, bottom: 0 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                          <XAxis dataKey="subject" tick={{ fontSize: 11, fill: '#475569' }} />
+                          <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748b' }} />
+                          <Tooltip
+                            formatter={(val) => [`${val}%`, 'Completed']}
+                            contentStyle={{
+                              borderRadius: 8,
+                              border: '1px solid #e2e8f0',
+                              fontSize: 12,
+                            }}
+                          />
+                          <Bar dataKey="completion" fill="#1d4ed8" radius={[6, 6, 0, 0]} maxBarSize={48} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -433,138 +567,205 @@ export const StudentPortal: React.FC = () => {
           {tab === 'courses' && (
             <div className="space-y-6 animate-fade">
               <div>
-                <h2 className="text-xl font-bold text-slate-900">My Enrolled Courses</h2>
+                <h2 className="text-xl font-bold text-slate-900">My Assigned Courses</h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Active subjects assigned to your demo student account (Class 10 · CBSE).
+                  Showing courses assigned to <strong>{activeStudent?.name}</strong>. Changes made
+                  in Admin Demo → Manage Students reflect immediately here.
                 </p>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {enrolledCourses.map((course) => {
-                  const lecs = publishedLectures.filter((l) => l.courseId === course.id && !l.locked);
-                  const done = lecs.filter((l) => completedLectureIds.includes(l.id)).length;
-                  const pct = lecs.length > 0 ? Math.round((done / lecs.length) * 100) : 0;
-                  return (
-                    <div
-                      key={course.id}
-                      className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
-                    >
-                      <div className="aspect-[4/3] bg-slate-100">
-                        <BrandImage
-                          src={course.thumbnail}
-                          alt={course.title}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <div className="p-5 flex-1 flex flex-col">
-                        <p className="text-xs text-slate-500">
-                          Class {course.classLevel} · {course.board} · {course.teacher}
-                        </p>
-                        <h3 className="text-base font-bold text-slate-900 mt-1.5 leading-snug">
-                          {course.title}
-                        </h3>
-                        <div className="mt-4">
-                          <div className="flex justify-between text-xs mb-1.5">
-                            <span className="text-slate-500">Progress</span>
-                            <span className="font-mono font-semibold text-royal-700 tabular-nums">
-                              {pct}%
-                            </span>
+              {enrolledCourses.length === 0 ? (
+                <EmptyState
+                  icon={<BookOpen className="w-5 h-5" />}
+                  title="No courses assigned yet"
+                  description="Switch to Admin Demo, open Manage Students, and assign courses to this student account to see them here."
+                />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {enrolledCourses.map((course) => {
+                    const lecs = publishedLectures.filter((l) => l.courseId === course.id);
+                    const done = lecs.filter((l) => completedLectureIds.includes(l.id)).length;
+                    const pct = lecs.length > 0 ? Math.round((done / lecs.length) * 100) : 0;
+                    return (
+                      <div
+                        key={course.id}
+                        className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
+                      >
+                        <div className="aspect-[4/3] bg-slate-100">
+                          <BrandImage
+                            src={course.thumbnail}
+                            alt={course.title}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="p-5 flex-1 flex flex-col">
+                          <p className="text-xs text-slate-500">
+                            Class {course.classLevel} · {course.board} · {course.teacher}
+                          </p>
+                          <h3 className="text-base font-bold text-slate-900 mt-1.5 leading-snug">
+                            {course.title}
+                          </h3>
+                          <div className="mt-4">
+                            <div className="flex justify-between text-xs mb-1.5">
+                              <span className="text-slate-500 tabular-nums">
+                                {done}/{lecs.length} published lectures
+                              </span>
+                              <span className="font-mono font-semibold text-royal-700 tabular-nums">
+                                {pct}%
+                              </span>
+                            </div>
+                            <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-600 rounded-full transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
                           </div>
-                          <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-emerald-600 rounded-full transition-all"
-                              style={{ width: `${pct}%` }}
-                            />
+                          <div className="mt-5 grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setCourseDetail(course)}
+                              className="px-3 py-2 text-xs font-semibold text-royal-700 bg-royal-50 hover:bg-royal-100 rounded-lg cursor-pointer"
+                            >
+                              Details
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const firstLec = publishedLectures.find(
+                                  (l) => l.courseId === course.id
+                                );
+                                if (firstLec) setActiveLectureId(firstLec.id);
+                                goTab('lectures');
+                              }}
+                              className="px-3 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg cursor-pointer"
+                            >
+                              Open Lectures
+                            </button>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const firstLec = publishedLectures.find((l) => l.courseId === course.id);
-                            if (firstLec) setActiveLectureId(firstLec.id);
-                            goTab('lectures');
-                          }}
-                          className="mt-5 w-full px-4 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg cursor-pointer"
-                        >
-                          Open Recorded Lectures
-                        </button>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
           {/* LIVE CLASSES */}
           {tab === 'live' && (
             <div className="space-y-6 animate-fade">
-              <div>
-                <h2 className="text-xl font-bold text-slate-900">Live Classes Schedule</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Sample Google Meet links are used as placeholders for this demo prototype.
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">Live Classes Schedule</h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Live classes depend on external Google Meet links (sample placeholders used in
+                    this demo).
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start">
+                  <button
+                    type="button"
+                    onClick={() => setLiveScope('my-class')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer ${
+                      liveScope === 'my-class'
+                        ? 'bg-white text-royal-700 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Class {activeStudent?.classLevel} Only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLiveScope('all')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer ${
+                      liveScope === 'all'
+                        ? 'bg-white text-royal-700 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    All Batches
+                  </button>
+                </div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[720px]">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="px-5 py-3.5">Class Title</th>
-                      <th className="px-4 py-3.5">Subject</th>
-                      <th className="px-4 py-3.5">Teacher</th>
-                      <th className="px-4 py-3.5">Date & Time</th>
-                      <th className="px-4 py-3.5">Status</th>
-                      <th className="px-5 py-3.5 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {liveClasses.map((lc) => (
-                      <tr key={lc.id} className="hover:bg-slate-50/60">
-                        <td className="px-5 py-4">
-                          <p className="font-semibold text-slate-900">{lc.title}</p>
-                          <p className="text-xs text-slate-500 mt-0.5 font-mono truncate max-w-[260px]">
-                            {lc.meetUrl}
-                          </p>
-                        </td>
-                        <td className="px-4 py-4 text-xs text-slate-700">
-                          {lc.subject}
-                          <div className="text-slate-500">Class {lc.classLevel}</div>
-                        </td>
-                        <td className="px-4 py-4 text-xs text-slate-700">{lc.teacher}</td>
-                        <td className="px-4 py-4 text-xs text-slate-700 tabular-nums">
-                          <div>{lc.date}</div>
-                          <div className="text-slate-500">{lc.time}</div>
-                        </td>
-                        <td className="px-4 py-4">
-                          <StatusLabel
-                            label={lc.status}
-                            tone={
-                              lc.status === 'Live Now'
-                                ? 'success'
-                                : lc.status === 'Scheduled'
-                                ? 'info'
-                                : 'neutral'
-                            }
-                          />
-                        </td>
-                        <td className="px-5 py-4 text-right">
-                          {lc.status === 'Completed' ? (
-                            <span className="text-xs text-slate-400">Ended</span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleJoinClass(lc.meetUrl, lc.title)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg whitespace-nowrap cursor-pointer"
-                            >
-                              Join Class
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </td>
+
+              {visibleLiveClasses.length === 0 ? (
+                <EmptyState
+                  icon={<Calendar className="w-5 h-5" />}
+                  title={`No live classes scheduled for Class ${activeStudent?.classLevel}`}
+                  description="Switch to 'All Batches' or schedule a class in the Admin/Teacher Portal."
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => setLiveScope('all')}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-royal-600 rounded-lg cursor-pointer"
+                    >
+                      Show All Batches
+                    </button>
+                  }
+                />
+              ) : (
+                <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[700px]">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="px-5 py-3.5">Class Title</th>
+                        <th className="px-4 py-3.5">Subject</th>
+                        <th className="px-4 py-3.5">Teacher</th>
+                        <th className="px-4 py-3.5">Date & Time</th>
+                        <th className="px-4 py-3.5">Status</th>
+                        <th className="px-5 py-3.5 text-right">Action</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {visibleLiveClasses.map((lc) => (
+                        <tr key={lc.id} className="hover:bg-slate-50/60">
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-900">{lc.title}</p>
+                            <p className="text-xs text-slate-500 mt-0.5 font-mono truncate max-w-[260px]">
+                              {lc.meetUrl}
+                            </p>
+                          </td>
+                          <td className="px-4 py-4 text-xs text-slate-700">
+                            {lc.subject}
+                            <div className="text-slate-500">Class {lc.classLevel}</div>
+                          </td>
+                          <td className="px-4 py-4 text-xs text-slate-700">{lc.teacher}</td>
+                          <td className="px-4 py-4 text-xs text-slate-700 tabular-nums">
+                            <div>{lc.date}</div>
+                            <div className="text-slate-500">{lc.time}</div>
+                          </td>
+                          <td className="px-4 py-4">
+                            <StatusLabel
+                              label={lc.status}
+                              tone={
+                                lc.status === 'Live Now'
+                                  ? 'success'
+                                  : lc.status === 'Scheduled'
+                                  ? 'info'
+                                  : 'neutral'
+                              }
+                            />
+                          </td>
+                          <td className="px-5 py-4 text-right">
+                            {lc.status === 'Completed' ? (
+                              <span className="text-xs text-slate-400">Ended</span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleJoinClass(lc.meetUrl, lc.title)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg whitespace-nowrap cursor-pointer"
+                              >
+                                Join Class
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -575,6 +776,7 @@ export const StudentPortal: React.FC = () => {
                 {activeLecture ? (
                   <DemoVideoPlayer
                     lecture={activeLecture}
+                    isLocked={isLectureLocked(activeLecture.courseId)}
                     completed={completedLectureIds.includes(activeLecture.id)}
                     onToggleComplete={() => {
                       toggleLectureComplete(activeLecture.id);
@@ -586,15 +788,15 @@ export const StudentPortal: React.FC = () => {
                       );
                     }}
                     hasPrev={activeLectureIdx > 0}
-                    hasNext={activeLectureIdx < publishedLectures.length - 1}
+                    hasNext={activeLectureIdx < orderedLectures.length - 1}
                     onPrev={() => {
                       if (activeLectureIdx > 0) {
-                        setActiveLectureId(publishedLectures[activeLectureIdx - 1].id);
+                        setActiveLectureId(orderedLectures[activeLectureIdx - 1].id);
                       }
                     }}
                     onNext={() => {
-                      if (activeLectureIdx < publishedLectures.length - 1) {
-                        setActiveLectureId(publishedLectures[activeLectureIdx + 1].id);
+                      if (activeLectureIdx < orderedLectures.length - 1) {
+                        setActiveLectureId(orderedLectures[activeLectureIdx + 1].id);
                       }
                     }}
                     onRequestEnroll={() => setUnlockModalOpen(true)}
@@ -642,6 +844,7 @@ export const StudentPortal: React.FC = () => {
                     </p>
                   ) : (
                     filteredLectures.map((lec) => {
+                      const locked = isLectureLocked(lec.courseId);
                       const isActive = lec.id === activeLecture?.id;
                       const isDone = completedLectureIds.includes(lec.id);
                       return (
@@ -654,7 +857,7 @@ export const StudentPortal: React.FC = () => {
                           }`}
                         >
                           <div className="mt-0.5 shrink-0">
-                            {lec.locked ? (
+                            {locked ? (
                               <Lock className="w-4 h-4 text-slate-400" />
                             ) : isDone ? (
                               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -679,7 +882,7 @@ export const StudentPortal: React.FC = () => {
                             </p>
                             <p className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums">
                               {lec.duration}
-                              {lec.locked ? ' · Locked' : isDone ? ' · Completed' : ''}
+                              {locked ? ' · Locked' : isDone ? ' · Completed' : ''}
                             </p>
                           </div>
                         </button>
@@ -698,65 +901,73 @@ export const StudentPortal: React.FC = () => {
                 <div>
                   <h2 className="text-xl font-bold text-slate-900">Study Materials & Notes</h2>
                   <p className="text-xs text-slate-500 mt-1">
-                    Subject-wise chapter handouts (downloads generate a sample demo preview file).
+                    Simulated downloads generate a sample preview text file locally.
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                  {(['All', 'Mathematics', 'Science', 'English', 'Hindi', 'Social Science'] as const).map(
-                    (subj) => (
-                      <button
-                        key={subj}
-                        type="button"
-                        onClick={() => setMaterialSubject(subj)}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap cursor-pointer ${
-                          materialSubject === subj
-                            ? 'bg-royal-600 text-white border-royal-600'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        {subj}
-                      </button>
-                    )
-                  )}
+                  {subjectFilterNames.map((subj) => (
+                    <button
+                      key={subj}
+                      type="button"
+                      onClick={() => setMaterialSubject(subj)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap cursor-pointer ${
+                        materialSubject === subj
+                          ? 'bg-royal-600 text-white border-royal-600'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {subj}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {subjectMaterials.map((mat) => (
-                  <div
-                    key={mat.id}
-                    className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 mb-2">
-                        <span className="font-semibold text-royal-700">{mat.subject}</span>
-                        <span className="font-mono tabular-nums">{mat.fileSize}</span>
-                      </div>
-                      <h3 className="text-sm font-bold text-slate-900 leading-snug">{mat.title}</h3>
-                      <p className="text-xs text-slate-500 mt-1.5">
-                        {mat.chapter} · Class {mat.classLevel} ({mat.board}) · {mat.pages} pages
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        downloadSampleStudyMaterial(
-                          mat.title,
-                          mat.chapter,
-                          mat.board,
-                          mat.classLevel,
-                          mat.fileName
-                        );
-                        notify('Sample handout downloaded', mat.fileName, 'success');
-                      }}
-                      className="mt-5 w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-royal-700 bg-royal-50 hover:bg-royal-100 rounded-lg transition-colors cursor-pointer"
+              {subjectMaterials.length === 0 ? (
+                <EmptyState
+                  icon={<FileText className="w-5 h-5" />}
+                  title={`No study materials for ${materialSubject}`}
+                  description="Upload a simulated handout in the Admin or Teacher Portal to see it appear here."
+                />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {subjectMaterials.map((mat) => (
+                    <div
+                      key={mat.id}
+                      className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      Download PDF (Demo)
-                    </button>
-                  </div>
-                ))}
-              </div>
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 mb-2">
+                          <span className="font-semibold text-royal-700">{mat.subject}</span>
+                          <span className="font-mono tabular-nums">{mat.fileSize}</span>
+                        </div>
+                        <h3 className="text-sm font-bold text-slate-900 leading-snug">
+                          {mat.title}
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-1.5">
+                          {mat.chapter} · Class {mat.classLevel} ({mat.board}) · {mat.pages} pages
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          downloadSampleStudyMaterial(
+                            mat.title,
+                            mat.chapter,
+                            mat.board,
+                            mat.classLevel,
+                            mat.fileName
+                          );
+                          notify('Sample preview downloaded', mat.fileName, 'success');
+                        }}
+                        className="mt-5 w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-royal-700 bg-royal-50 hover:bg-royal-100 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download Preview (Demo)
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -770,47 +981,57 @@ export const StudentPortal: React.FC = () => {
                   <div>
                     <h2 className="text-xl font-bold text-slate-900">Online MCQ Practice Tests</h2>
                     <p className="text-xs text-slate-500 mt-1">
-                      Timed chapter quizzes with instant automatic score calculation and answers.
+                      Timed quizzes with automatic scoring. Results are saved per demo student in
+                      local storage.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                    {quizzes.map((quiz) => (
-                      <div
-                        key={quiz.id}
-                        className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between"
-                      >
-                        <div>
-                          <p className="text-xs text-slate-500">
-                            <span className="font-semibold text-royal-700">{quiz.subject}</span> ·
-                            Class {quiz.classLevel}
-                          </p>
-                          <h3 className="text-base font-bold text-slate-900 mt-1.5 leading-snug">
-                            {quiz.title}
-                          </h3>
-                          <p className="text-xs text-slate-500 mt-2 font-mono tabular-nums">
-                            {quiz.questions.length} Questions · {quiz.durationMinutes} min timer
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setActiveQuiz(quiz)}
-                          className="mt-5 w-full px-4 py-2.5 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg cursor-pointer"
+                  {quizzes.length === 0 ? (
+                    <EmptyState
+                      icon={<ClipboardCheck className="w-5 h-5" />}
+                      title="No online tests available"
+                      description="Create an MCQ test inside the Teacher or Admin Portal."
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                      {quizzes.map((quiz) => (
+                        <div
+                          key={quiz.id}
+                          className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between"
                         >
-                          Start Test
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+                          <div>
+                            <p className="text-xs text-slate-500">
+                              <span className="font-semibold text-royal-700">{quiz.subject}</span> ·
+                              Class {quiz.classLevel}
+                            </p>
+                            <h3 className="text-base font-bold text-slate-900 mt-1.5 leading-snug">
+                              {quiz.title}
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-2 font-mono tabular-nums">
+                              {quiz.questions.length} Question
+                              {quiz.questions.length === 1 ? '' : 's'} · {quiz.durationMinutes} min
+                              timer
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveQuiz(quiz)}
+                            className="mt-5 w-full px-4 py-2.5 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg cursor-pointer"
+                          >
+                            Start Test
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
-                  {/* Past Results */}
                   <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
                     <h3 className="text-base font-bold text-slate-900 mb-4">
-                      Recent Test Attempts
+                      Recent Test Attempts ({activeStudent?.name})
                     </h3>
                     {quizAttempts.length === 0 ? (
                       <p className="text-xs text-slate-500">
-                        You have not submitted any tests yet. Start any quiz above.
+                        No attempts recorded for this student yet. Start any quiz above.
                       </p>
                     ) : (
                       <div className="overflow-x-auto">
@@ -854,7 +1075,7 @@ export const StudentPortal: React.FC = () => {
               <div>
                 <h2 className="text-xl font-bold text-slate-900">Course Progress Report</h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Track your lecture completion and quiz scores (demo figures stored locally).
+                  Persisted lecture completion and quiz history for {activeStudent?.name}.
                 </p>
               </div>
 
@@ -874,72 +1095,239 @@ export const StudentPortal: React.FC = () => {
                   />
                 </div>
                 <p className="text-xs text-slate-500 mt-2 tabular-nums">
-                  {completedCount} of {unlockedLectures.length} accessible recorded lectures marked
+                  {completedCount} of {unlockedLectures.length} lectures in assigned courses marked
                   completed.
                 </p>
               </div>
 
               <div className="bg-white border border-slate-200 rounded-xl p-6">
                 <h3 className="text-base font-bold text-slate-900 mb-4">Completion by Subject</h3>
-                <div className="h-[260px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={progressChartData} margin={{ top: 8, right: 16, left: -16, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                      <XAxis dataKey="subject" tick={{ fontSize: 12, fill: '#475569' }} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748b' }} />
-                      <Tooltip formatter={(val) => [`${val}%`, 'Completion']} />
-                      <Bar dataKey="completion" fill="#059669" radius={[6, 6, 0, 0]} maxBarSize={56} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                {progressChartData.length === 0 ? (
+                  <p className="text-xs text-slate-500">Assign courses to visualize progress.</p>
+                ) : (
+                  <div className="h-[260px] w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={progressChartData}
+                        margin={{ top: 8, right: 16, left: -16, bottom: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                        <XAxis dataKey="subject" tick={{ fontSize: 12, fill: '#475569' }} />
+                        <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748b' }} />
+                        <Tooltip formatter={(val) => [`${val}%`, 'Completion']} />
+                        <Bar
+                          dataKey="completion"
+                          fill="#059669"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={56}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* PROFILE */}
+          {/* EDITABLE PROFILE */}
           {tab === 'profile' && (
             <div className="max-w-2xl space-y-6 animate-fade">
-              <div className="bg-white border border-slate-200 rounded-xl p-6">
-                <h2 className="text-xl font-bold text-slate-900 mb-1">Student Profile</h2>
-                <p className="text-xs text-slate-500 mb-6">Demo account details (read-only sample)</p>
-                <dl className="divide-y divide-slate-100 text-sm">
-                  {[
-                    ['Student Name', 'Aarav Kumar (Demo)'],
-                    ['Class & Board', 'Class 10 · CBSE'],
-                    ['Parent Name', 'Ramesh Prasad'],
-                    ['Learning Mode', 'Hybrid (Online + Phulwari Sharif Home Tuition)'],
-                    ['Registered Email', 'aarav.demo@example.com'],
-                    ['Institute Contact', `${CONTACT_INFO.phonePrimary} · ${CONTACT_INFO.email}`],
-                  ].map(([k, v]) => (
-                    <div key={k} className="py-3 flex flex-col sm:flex-row sm:justify-between gap-1">
-                      <dt className="text-slate-500">{k}</dt>
-                      <dd className="font-semibold text-slate-900">{v}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
+              <form
+                onSubmit={handleProfileSave}
+                className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+              >
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">Edit Student Profile</h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Updates persist in browser storage and reflect immediately in Admin Demo →
+                    Manage Students.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Student Name *
+                    </label>
+                    <input
+                      required
+                      value={profileDraft.name}
+                      onChange={(e) => setProfileDraft({ ...profileDraft, name: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Parent / Guardian Name
+                    </label>
+                    <input
+                      value={profileDraft.parentName}
+                      onChange={(e) =>
+                        setProfileDraft({ ...profileDraft, parentName: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+                    <input
+                      value={profileDraft.phone}
+                      onChange={(e) => setProfileDraft({ ...profileDraft, phone: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+                    <input
+                      type="email"
+                      value={profileDraft.email}
+                      onChange={(e) => setProfileDraft({ ...profileDraft, email: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Class</label>
+                    <select
+                      value={profileDraft.classLevel}
+                      onChange={(e) =>
+                        setProfileDraft({ ...profileDraft, classLevel: Number(e.target.value) })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    >
+                      {Array.from({ length: 10 }, (_, i) => i + 1).map((c) => (
+                        <option key={c} value={c}>
+                          Class {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Board</label>
+                    <select
+                      value={profileDraft.board}
+                      onChange={(e) =>
+                        setProfileDraft({ ...profileDraft, board: e.target.value as BoardType })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    >
+                      <option value="CBSE">CBSE</option>
+                      <option value="ICSE">ICSE</option>
+                      <option value="Bihar Board">Bihar Board</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Learning Mode
+                  </label>
+                  <select
+                    value={profileDraft.mode}
+                    onChange={(e) =>
+                      setProfileDraft({
+                        ...profileDraft,
+                        mode: e.target.value as Student['mode'],
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  >
+                    <option value="Online">Online</option>
+                    <option value="Home Tuition">Home Tuition</option>
+                    <option value="Hybrid">Hybrid</option>
+                  </select>
+                </div>
+
+                {profileError && <p className="text-xs font-medium text-red-600">{profileError}</p>}
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    Save Profile Changes
+                  </button>
+                </div>
+              </form>
+
               <div className="bg-amber-warm-50 border border-amber-warm-200 rounded-xl p-5 text-xs text-amber-warm-900 leading-relaxed">
-                <strong>Coming Soon in Phase 2:</strong> Parent dashboard login, Android/iOS apps,
-                automated attendance, and online fee receipts.
+                <strong>Interactive Demo Note:</strong> This profile uses simulated login and
+                browser local storage. Payment receipts, parent dashboard alerts, and mobile apps
+                are planned for future production phases.
               </div>
             </div>
           )}
         </main>
       </div>
 
+      {/* Course Details Modal */}
+      <Modal
+        open={Boolean(courseDetail)}
+        onClose={() => setCourseDetail(null)}
+        title={courseDetail?.title || ''}
+        subtitle={
+          courseDetail
+            ? `Class ${courseDetail.classLevel} · ${courseDetail.board} · ${courseDetail.subject}`
+            : ''
+        }
+      >
+        {courseDetail && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600 leading-relaxed">{courseDetail.description}</p>
+            <div>
+              <h4 className="text-xs font-bold text-slate-900 mb-2">Course Chapters</h4>
+              <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                {courseDetail.chapters.map((ch) => (
+                  <li
+                    key={ch.id}
+                    className="px-4 py-2.5 text-xs bg-slate-50 flex items-center justify-between"
+                  >
+                    <span className="font-medium text-slate-800">{ch.title}</span>
+                    <span className="font-mono text-slate-500 tabular-nums">
+                      {ch.lessonsCount} lessons
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCourseDetail(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const first = publishedLectures.find((l) => l.courseId === courseDetail.id);
+                  if (first) setActiveLectureId(first.id);
+                  setCourseDetail(null);
+                  goTab('lectures');
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-royal-600 rounded-lg cursor-pointer"
+              >
+                Go to Lectures
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Unlock Modal */}
       <Modal
         open={unlockModalOpen}
         onClose={() => setUnlockModalOpen(false)}
-        title="Unlock Full Course Access"
-        subtitle="Contact A.K. Home Tuition Classes for batch pricing and enrollment."
+        title="Course Not Assigned"
+        subtitle="Contact A.K. Home Tuition Classes for enrollment details."
         maxWidth="md"
       >
         <p className="text-sm text-slate-600 leading-relaxed">
-          This lecture belongs to an additional subject batch not currently assigned to the demo
-          student profile. Please call{' '}
-          <strong className="text-slate-900 tabular-nums">{CONTACT_INFO.phonePrimary}</strong> or
-          message us on WhatsApp to enquire about adding this course.
+          To test unlocking this course in the demo, sign into <strong>Admin Demo</strong>, open{' '}
+          <strong>Manage Students</strong>, edit <strong>{activeStudent?.name}</strong>, and check
+          this course under Assign Courses. For real admissions, call{' '}
+          <strong className="tabular-nums">{CONTACT_INFO.phonePrimary}</strong>.
         </p>
         <div className="mt-5 flex justify-end">
           <button

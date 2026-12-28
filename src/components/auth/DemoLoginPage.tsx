@@ -9,7 +9,7 @@ interface DemoLoginPageProps {
 }
 
 export const DemoLoginPage: React.FC<DemoLoginPageProps> = ({ onNavigate }) => {
-  const { loginAsRole } = useLMS();
+  const { loginAsRole, resetDemoData } = useLMS();
   const [selectedRole, setSelectedRole] = useState<UserRole>('student');
   const [email, setEmail] = useState(DEMO_ACCOUNTS.student.email);
   const [password, setPassword] = useState('••••••••');
@@ -183,6 +183,31 @@ export const DemoLoginPage: React.FC<DemoLoginPageProps> = ({ onNavigate }) => {
               </button>
             </div>
           </form>
+        </div>
+
+        {/* Demo Transparency Disclosure */}
+        <div className="max-w-3xl mx-auto mt-8 bg-amber-warm-50 border border-amber-warm-200 rounded-xl p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-2">
+            <h3 className="text-xs font-bold text-amber-warm-900">
+              Interactive Demo — Transparency & Limitations
+            </h3>
+            <button
+              type="button"
+              onClick={resetDemoData}
+              className="text-xs font-semibold text-red-700 hover:underline self-start sm:self-auto cursor-pointer"
+            >
+              Reset Demo Data
+            </button>
+          </div>
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-xs text-amber-warm-900/90">
+            <li>· Authentication is simulated (no passwords verified)</li>
+            <li>· All data is stored locally in your browser</li>
+            <li>· File uploads (videos/PDFs) are simulated</li>
+            <li>· Video hosting & DRM are not connected</li>
+            <li>· Payment gateway is not connected</li>
+            <li>· Live classes rely on external meeting links</li>
+            <li>· Production security/RBAC is not implemented</li>
+          </ul>
         </div>
       </div>
     </div>

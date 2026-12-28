@@ -47,7 +47,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
           <div className="lg:col-span-6 flex flex-col justify-center">
             <p className="text-xs font-semibold text-royal-700 tracking-wide mb-3">
-              {CONTACT_INFO.tagline} · Phulwari Sharif, Patna · Demo Version
+              {CONTACT_INFO.tagline} · Phulwari Sharif, Patna · Interactive Demo
             </p>
             <h1 className="text-4xl sm:text-5xl lg:text-[52px] font-extrabold text-slate-900 leading-[1.1] tracking-tight">
               Quality Education at Your Fingertips

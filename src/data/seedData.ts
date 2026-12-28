@@ -7,8 +7,51 @@ import type {
   Quiz,
   Student,
   StudyMaterial,
+  SubjectRecord,
+  TeacherProfile,
 } from '../types/lms';
 import { ASSETS, CONTACT_INFO } from './assets';
+
+export const SEED_SUBJECTS: SubjectRecord[] = [
+  {
+    id: 'subj-math',
+    name: 'Mathematics',
+    description: 'Arithmetic, Algebra, Geometry, Trigonometry & Board exam problem solving.',
+    thumbnail: ASSETS.mathematics,
+  },
+  {
+    id: 'subj-sci',
+    name: 'Science',
+    description: 'Physics numericals, Chemistry equations, Biology diagrams & EVS foundations.',
+    thumbnail: ASSETS.science,
+  },
+  {
+    id: 'subj-eng',
+    name: 'English',
+    description: 'Reading comprehension, grammar accuracy, writing formats & literature.',
+    thumbnail: ASSETS.languages,
+  },
+  {
+    id: 'subj-hin',
+    name: 'Hindi',
+    description: 'Vyakaran, comprehension, poetry explanation & Bihar Board/CBSE textbooks.',
+    thumbnail: ASSETS.languages,
+  },
+  {
+    id: 'subj-sst',
+    name: 'Social Science',
+    description: 'History timelines, Geography map work, Civics & Economics fundamentals.',
+    thumbnail: ASSETS.socialScience,
+  },
+];
+
+export const SEED_TEACHER_PROFILE: TeacherProfile = {
+  name: 'Priya Ma’am (Demo Faculty)',
+  email: 'teacher.demo@akhtc.example',
+  phone: '+91 9102987235',
+  specialization: 'Science & Foundation Batches (Class 1–10)',
+  bio: 'Handles Science live sessions, recorded revision handouts, and chapter MCQ assessments for CBSE, ICSE, and Bihar Board batches.',
+};
 
 export const SEED_SETTINGS: InstituteSettings = {
   name: CONTACT_INFO.brandName,

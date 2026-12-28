@@ -9,13 +9,17 @@ export const ASSETS = {
   socialScience: '/src/assets/images/course_social_science_1798457099257.jpg',
 } as const;
 
-export const SUBJECT_THUMBNAILS: Record<SubjectName, string> = {
+export const SUBJECT_THUMBNAILS: Record<string, string> = {
   Mathematics: ASSETS.mathematics,
   Science: ASSETS.science,
   English: ASSETS.languages,
   Hindi: ASSETS.languages,
   'Social Science': ASSETS.socialScience,
 };
+
+export function getSubjectThumbnail(subject: string): string {
+  return SUBJECT_THUMBNAILS[subject] ?? ASSETS.languages;
+}
 
 export const CONTACT_INFO = {
   brandName: 'A.K. Home Tuition Classes',

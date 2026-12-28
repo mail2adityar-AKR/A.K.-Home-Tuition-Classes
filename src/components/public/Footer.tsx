@@ -83,8 +83,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onBookDemo }) => {
                 </button>
               </li>
             </ul>
-            <p className="text-xs text-slate-500 mt-4 leading-relaxed">
-              No live payments, production database, or private video DRM are connected in this demo.
+            <p className="text-xs text-slate-400 mt-4 leading-relaxed">
+              Simulated auth, uploads & storage. Video hosting, payment gateway, live conferencing
+              & production security are not connected.
             </p>
           </div>
 

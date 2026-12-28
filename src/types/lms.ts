@@ -1,11 +1,13 @@
 export type BoardType = 'CBSE' | 'ICSE' | 'Bihar Board';
 
-export type SubjectName =
-  | 'Mathematics'
-  | 'Science'
-  | 'English'
-  | 'Hindi'
-  | 'Social Science';
+export type SubjectName = string;
+
+export interface SubjectRecord {
+  id: string;
+  name: string;
+  description: string;
+  thumbnail: string;
+}
 
 export type PublicPage = 'home' | 'about' | 'courses' | 'contact' | 'login';
 
@@ -29,7 +31,8 @@ export interface Course {
   thumbnail: string;
   published: boolean;
   featured?: boolean;
-  enrolledByDemoStudent: boolean;
+  /** Legacy field kept optional for migration; actual access uses Student.enrolledCourseIds */
+  enrolledByDemoStudent?: boolean;
   chapters: ChapterItem[];
 }
 
@@ -46,7 +49,8 @@ export interface Lecture {
   description: string;
   keyPoints: string[];
   published: boolean;
-  locked: boolean;
+  /** Optional default lock flag; StudentPortal derives lock status dynamically from enrollment */
+  locked?: boolean;
 }
 
 export interface LiveClass {
@@ -57,7 +61,7 @@ export interface LiveClass {
   board: BoardType;
   teacher: string;
   date: string; // YYYY-MM-DD
-  time: string; // e.g., 05:00 PM - 06:00 PM
+  time: string; // e.g., 05:00 PM – 06:00 PM
   meetUrl: string;
   status: 'Scheduled' | 'Live Now' | 'Completed';
 }
@@ -95,6 +99,7 @@ export interface Quiz {
 
 export interface QuizAttempt {
   id: string;
+  studentId?: string;
   quizId: string;
   quizTitle: string;
   score: number;
@@ -116,6 +121,14 @@ export interface Student {
   active: boolean;
   joinedDate: string;
   mode: 'Online' | 'Home Tuition' | 'Hybrid';
+}
+
+export interface TeacherProfile {
+  name: string;
+  email: string;
+  phone: string;
+  specialization: string;
+  bio: string;
 }
 
 export type EnquiryStatus = 'New' | 'Contacted' | 'Demo Scheduled' | 'Enrolled';
@@ -156,4 +169,24 @@ export interface DemoUser {
   name: string;
   email: string;
   subtitle: string;
+  studentId?: string;
+}
+
+export interface PersistedLMSState {
+  version: number;
+  subjects: SubjectRecord[];
+  courses: Course[];
+  lectures: Lecture[];
+  liveClasses: LiveClass[];
+  materials: StudyMaterial[];
+  quizzes: Quiz[];
+  students: Student[];
+  enquiries: Enquiry[];
+  settings: InstituteSettings;
+  teacherProfile: TeacherProfile;
+  completedLectureIds: string[];
+  completedByStudent: Record<string, string[]>;
+  quizAttempts: QuizAttempt[];
+  activeStudentId: string;
+  currentUser: DemoUser | null;
 }

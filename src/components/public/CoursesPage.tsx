@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, Search } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
-import type { BoardType, Course, SubjectName } from '../../types/lms';
+import type { BoardType, Course } from '../../types/lms';
 import { EmptyState } from '../common/UI';
 import { CourseCard } from './CourseCard';
 
@@ -10,22 +10,14 @@ interface CoursesPageProps {
   onEnquireCourse: (course: Course) => void;
 }
 
-const SUBJECTS: ('All' | SubjectName)[] = [
-  'All',
-  'Mathematics',
-  'Science',
-  'English',
-  'Hindi',
-  'Social Science',
-];
-
 const BOARDS: ('All' | BoardType)[] = ['All', 'CBSE', 'ICSE', 'Bihar Board'];
 
 export const CoursesPage: React.FC<CoursesPageProps> = ({ onViewCourse, onEnquireCourse }) => {
-  const { courses } = useLMS();
+  const { courses, subjects } = useLMS();
+  const SUBJECTS = ['All', ...subjects.map((s) => s.name)];
   const [selectedClass, setSelectedClass] = useState<'All' | number>('All');
   const [selectedBoard, setSelectedBoard] = useState<'All' | BoardType>('All');
-  const [selectedSubject, setSelectedSubject] = useState<'All' | SubjectName>('All');
+  const [selectedSubject, setSelectedSubject] = useState<string>('All');
   const [search, setSearch] = useState('');
 
   const filtered = useMemo(() => {

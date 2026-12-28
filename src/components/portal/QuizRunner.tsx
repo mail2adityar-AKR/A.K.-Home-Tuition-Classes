@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, RotateCcw, XCircle } from 'lucide-react';
 import type { Quiz } from '../../types/lms';
 import { useLMS } from '../../context/LMSContext';
 
@@ -11,7 +11,7 @@ interface QuizRunnerProps {
 export const QuizRunner: React.FC<QuizRunnerProps> = ({ quiz, onExit }) => {
   const { recordQuizAttempt } = useLMS();
   const [answers, setAnswers] = useState<Record<string, number>>({});
-  const [secondsLeft, setSecondsLeft] = useState(quiz.durationMinutes * 60);
+  const [secondsLeft, setSecondsLeft] = useState(Math.max(1, quiz.durationMinutes) * 60);
   const [submitted, setSubmitted] = useState(false);
 
   const handleSubmit = useCallback(() => {
@@ -46,27 +46,39 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({ quiz, onExit }) => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           window.clearInterval(timer);
-          handleSubmit();
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [submitted, handleSubmit]);
+  }, [submitted]);
+
+  useEffect(() => {
+    if (secondsLeft === 0 && !submitted) {
+      handleSubmit();
+    }
+  }, [secondsLeft, submitted, handleSubmit]);
+
+  const handleRetake = () => {
+    setAnswers({});
+    setSecondsLeft(Math.max(1, quiz.durationMinutes) * 60);
+    setSubmitted(false);
+  };
 
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
   const answeredCount = Object.keys(answers).length;
+  const unansweredCount = quiz.questions.length - answeredCount;
   const correctCount = quiz.questions.reduce(
     (acc, q) => acc + (answers[q.id] === q.correctIndex ? 1 : 0),
     0
   );
-  const pct = quiz.questions.length > 0 ? Math.round((correctCount / quiz.questions.length) * 100) : 0;
+  const pct =
+    quiz.questions.length > 0 ? Math.round((correctCount / quiz.questions.length) * 100) : 0;
 
   return (
     <div className="space-y-6 animate-fade">
-      {/* Header Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <button
@@ -83,7 +95,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({ quiz, onExit }) => {
           </p>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
           <div
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border font-mono text-sm font-semibold tabular-nums ${
               secondsLeft < 60 && !submitted
@@ -106,7 +118,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({ quiz, onExit }) => {
         </div>
       </div>
 
-      {/* Results Banner */}
       {submitted && (
         <div className="bg-white border border-emerald-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div>
@@ -116,21 +127,30 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({ quiz, onExit }) => {
             </h3>
             <p className="text-xs text-slate-600 mt-1">
               {pct >= 75
-                ? 'Excellent grasp of the chapter concepts. Keep revising regularly.'
-                : 'Good effort. Review the explanations below and revisit the recorded lecture.'}
+                ? 'Strong understanding of the chapter. Keep practicing regularly.'
+                : 'Good attempt. Review the explanations below and revisit the lesson notes.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onExit}
-            className="px-5 py-2.5 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Return to Test List
-          </button>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={handleRetake}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-royal-700 bg-royal-50 hover:bg-royal-100 rounded-lg cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              Retake Test
+            </button>
+            <button
+              type="button"
+              onClick={onExit}
+              className="px-5 py-2.5 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg whitespace-nowrap cursor-pointer"
+            >
+              Return to Tests
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Questions List */}
       <div className="space-y-4">
         {quiz.questions.map((q, index) => {
           const picked = answers[q.id];
@@ -156,7 +176,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({ quiz, onExit }) => {
                       </>
                     ) : (
                       <>
-                        <XCircle className="w-4 h-4" /> Incorrect
+                        <XCircle className="w-4 h-4" /> {picked === undefined ? 'Skipped' : 'Incorrect'}
                       </>
                     )}
                   </span>
@@ -182,7 +202,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({ quiz, onExit }) => {
                   }
                   return (
                     <button
-                      key={opt}
+                      key={`${q.id}-${optIdx}`}
                       type="button"
                       disabled={submitted}
                       onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
@@ -208,10 +228,15 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({ quiz, onExit }) => {
       </div>
 
       {!submitted && (
-        <div className="flex items-center justify-between bg-white border border-slate-200 rounded-xl p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs text-slate-600 tabular-nums">
             Answered <strong className="text-slate-900">{answeredCount}</strong> of{' '}
             <strong className="text-slate-900">{quiz.questions.length}</strong> questions
+            {unansweredCount > 0 && (
+              <span className="text-amber-warm-700 ml-1">
+                ({unansweredCount} unanswered)
+              </span>
+            )}
           </p>
           <button
             type="button"

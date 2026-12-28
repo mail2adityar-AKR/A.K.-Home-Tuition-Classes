@@ -1,14 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import {
-  SEED_COURSES,
-  SEED_ENQUIRIES,
-  SEED_LECTURES,
-  SEED_LIVE_CLASSES,
-  SEED_MATERIALS,
-  SEED_QUIZZES,
-  SEED_SETTINGS,
-  SEED_STUDENTS,
-} from '../data/seedData';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { lmsRepository } from '../services/lmsRepository';
 import type {
   Course,
   DemoUser,
@@ -17,69 +8,16 @@ import type {
   InstituteSettings,
   Lecture,
   LiveClass,
+  PersistedLMSState,
   Quiz,
   QuizAttempt,
   Student,
   StudyMaterial,
+  SubjectRecord,
+  TeacherProfile,
   ToastMessage,
   UserRole,
 } from '../types/lms';
-
-const STORAGE_KEY = 'ak_home_tuition_lms_demo_v1';
-
-interface PersistedState {
-  courses: Course[];
-  lectures: Lecture[];
-  liveClasses: LiveClass[];
-  materials: StudyMaterial[];
-  quizzes: Quiz[];
-  students: Student[];
-  enquiries: Enquiry[];
-  settings: InstituteSettings;
-  completedLectureIds: string[];
-  quizAttempts: QuizAttempt[];
-  currentUser: DemoUser | null;
-}
-
-const DEFAULT_STATE: PersistedState = {
-  courses: SEED_COURSES,
-  lectures: SEED_LECTURES,
-  liveClasses: SEED_LIVE_CLASSES,
-  materials: SEED_MATERIALS,
-  quizzes: SEED_QUIZZES,
-  students: SEED_STUDENTS,
-  enquiries: SEED_ENQUIRIES,
-  settings: SEED_SETTINGS,
-  completedLectureIds: ['lec-1', 'lec-4'],
-  quizAttempts: [
-    {
-      id: 'att-seed-1',
-      quizId: 'quiz-eng-10',
-      quizTitle: 'Class 10 English Grammar Rapid Test',
-      score: 3,
-      total: 3,
-      percentage: 100,
-      submittedAt: '2026-12-24 18:10',
-      answers: { eq1: 1, eq2: 0, eq3: 1 },
-    },
-  ],
-  currentUser: null,
-};
-
-function loadInitialState(): PersistedState {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_STATE;
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    return {
-      ...DEFAULT_STATE,
-      ...parsed,
-      settings: { ...DEFAULT_STATE.settings, ...(parsed.settings ?? {}) },
-    };
-  } catch {
-    return DEFAULT_STATE;
-  }
-}
 
 export const DEMO_ACCOUNTS: Record<UserRole, DemoUser> = {
   admin: {
@@ -99,10 +37,12 @@ export const DEMO_ACCOUNTS: Record<UserRole, DemoUser> = {
     name: 'Aarav Kumar (Student Demo)',
     email: 'aarav.demo@example.com',
     subtitle: 'Class 10 · CBSE Board',
+    studentId: 'stu-1',
   },
 };
 
 interface LMSContextValue {
+  subjects: SubjectRecord[];
   courses: Course[];
   lectures: Lecture[];
   liveClasses: LiveClass[];
@@ -111,46 +51,59 @@ interface LMSContextValue {
   students: Student[];
   enquiries: Enquiry[];
   settings: InstituteSettings;
+  teacherProfile: TeacherProfile;
+  activeStudentId: string;
+  activeStudent: Student | undefined;
   completedLectureIds: string[];
   quizAttempts: QuizAttempt[];
   currentUser: DemoUser | null;
   toasts: ToastMessage[];
-  // Auth
-  loginAsRole: (role: UserRole) => void;
+  // Auth & Role Switcher
+  loginAsRole: (role: UserRole, studentId?: string) => void;
+  setActiveStudentId: (studentId: string) => void;
   logout: () => void;
   // Toasts
   notify: (title: string, description?: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: string) => void;
-  // Student progress
+  // Student progress & profile
   toggleLectureComplete: (lectureId: string) => void;
   recordQuizAttempt: (attempt: Omit<QuizAttempt, 'id'>) => void;
+  updateTeacherProfile: (patch: Partial<TeacherProfile>) => void;
   // Enquiries
   addEnquiry: (enquiry: Omit<Enquiry, 'id' | 'status' | 'createdAt'>) => void;
   updateEnquiryStatus: (id: string, status: EnquiryStatus) => void;
   deleteEnquiry: (id: string) => void;
   // Students
-  addStudent: (student: Omit<Student, 'id' | 'joinedDate'>) => void;
+  addStudent: (student: Omit<Student, 'id' | 'joinedDate'>) => Student;
   updateStudent: (id: string, patch: Partial<Student>) => void;
   toggleStudentActive: (id: string) => void;
+  // Subjects
+  addSubject: (subject: Omit<SubjectRecord, 'id'>) => void;
+  updateSubject: (id: string, patch: Partial<SubjectRecord>) => void;
+  deleteSubject: (id: string) => void;
   // Courses
-  addCourse: (course: Omit<Course, 'id'>) => void;
+  addCourse: (course: Omit<Course, 'id'>) => Course;
   updateCourse: (id: string, patch: Partial<Course>) => void;
   toggleCoursePublished: (id: string) => void;
   deleteCourse: (id: string) => void;
   // Lectures
-  addLecture: (lecture: Omit<Lecture, 'id'>) => void;
+  addLecture: (lecture: Omit<Lecture, 'id'>) => Lecture;
+  updateLecture: (id: string, patch: Partial<Lecture>) => void;
   toggleLecturePublished: (id: string) => void;
   deleteLecture: (id: string) => void;
   // Live Classes
   addLiveClass: (liveClass: Omit<LiveClass, 'id'>) => void;
+  updateLiveClass: (id: string, patch: Partial<LiveClass>) => void;
   updateLiveClassStatus: (id: string, status: LiveClass['status']) => void;
   deleteLiveClass: (id: string) => void;
   // Materials
   addMaterial: (material: Omit<StudyMaterial, 'id' | 'uploadedAt'>) => void;
+  updateMaterial: (id: string, patch: Partial<StudyMaterial>) => void;
   toggleMaterialPublished: (id: string) => void;
   deleteMaterial: (id: string) => void;
   // Quizzes
   addQuiz: (quiz: Omit<Quiz, 'id'>) => void;
+  updateQuiz: (id: string, patch: Partial<Quiz>) => void;
   deleteQuiz: (id: string) => void;
   // Settings & Reset
   updateSettings: (patch: Partial<InstituteSettings>) => void;
@@ -160,16 +113,27 @@ interface LMSContextValue {
 const LMSContext = createContext<LMSContextValue | null>(null);
 
 export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<PersistedState>(loadInitialState);
+  const [state, setState] = useState<PersistedLMSState>(() => lmsRepository.load());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors in restricted preview sessions
-    }
+    lmsRepository.save(state);
   }, [state]);
+
+  const activeStudent = useMemo(
+    () => state.students.find((s) => s.id === state.activeStudentId) ?? state.students[0],
+    [state.students, state.activeStudentId]
+  );
+
+  const completedLectureIds = useMemo(() => {
+    if (!activeStudent) return state.completedLectureIds;
+    return state.completedByStudent[activeStudent.id] ?? [];
+  }, [activeStudent, state.completedByStudent, state.completedLectureIds]);
+
+  const quizAttempts = useMemo(() => {
+    if (!activeStudent) return state.quizAttempts;
+    return state.quizAttempts.filter((a) => !a.studentId || a.studentId === activeStudent.id);
+  }, [activeStudent, state.quizAttempts]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -181,16 +145,76 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setToasts((prev) => [...prev.slice(-3), { id, title, description, type }]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3800);
+      }, 4000);
     },
     []
   );
 
   const loginAsRole = useCallback(
-    (role: UserRole) => {
-      const user = DEMO_ACCOUNTS[role];
-      setState((prev) => ({ ...prev, currentUser: user }));
-      notify(`Signed in as ${user.name}`, 'Interactive demo workspace ready (local browser storage).', 'info');
+    (role: UserRole, studentId?: string) => {
+      setState((prev) => {
+        if (role === 'student') {
+          const target =
+            prev.students.find((s) => s.id === (studentId || prev.activeStudentId)) ??
+            prev.students[0];
+          const user: DemoUser = target
+            ? {
+                role: 'student',
+                name: target.name,
+                email: target.email,
+                subtitle: `Class ${target.classLevel} · ${target.board} Board`,
+                studentId: target.id,
+              }
+            : DEMO_ACCOUNTS.student;
+          return {
+            ...prev,
+            activeStudentId: target?.id || prev.activeStudentId,
+            currentUser: user,
+          };
+        }
+        if (role === 'teacher') {
+          return {
+            ...prev,
+            currentUser: {
+              role: 'teacher',
+              name: prev.teacherProfile.name,
+              email: prev.teacherProfile.email,
+              subtitle: prev.teacherProfile.specialization,
+            },
+          };
+        }
+        return { ...prev, currentUser: DEMO_ACCOUNTS.admin };
+      });
+      notify(
+        `Signed in (${role.toUpperCase()} Demo)`,
+        'All changes are stored locally in your browser.',
+        'info'
+      );
+    },
+    [notify]
+  );
+
+  const setActiveStudentId = useCallback(
+    (studentId: string) => {
+      setState((prev) => {
+        const target = prev.students.find((s) => s.id === studentId);
+        if (!target) return prev;
+        return {
+          ...prev,
+          activeStudentId: studentId,
+          currentUser:
+            prev.currentUser?.role === 'student'
+              ? {
+                  role: 'student',
+                  name: target.name,
+                  email: target.email,
+                  subtitle: `Class ${target.classLevel} · ${target.board} Board`,
+                  studentId: target.id,
+                }
+              : prev.currentUser,
+        };
+      });
+      notify('Switched demo student', 'Courses, lectures, and progress updated.', 'info');
     },
     [notify]
   );
@@ -200,24 +224,59 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify('Signed out', 'Returned to the public website.', 'info');
   }, [notify]);
 
-  const toggleLectureComplete = useCallback(
-    (lectureId: string) => {
-      setState((prev) => {
-        const exists = prev.completedLectureIds.includes(lectureId);
-        const completedLectureIds = exists
-          ? prev.completedLectureIds.filter((id) => id !== lectureId)
-          : [...prev.completedLectureIds, lectureId];
-        return { ...prev, completedLectureIds };
-      });
-    },
-    []
-  );
+  const toggleLectureComplete = useCallback((lectureId: string) => {
+    setState((prev) => {
+      const stuId = prev.activeStudentId;
+      const currentList = prev.completedByStudent[stuId] ?? [];
+      const exists = currentList.includes(lectureId);
+      const nextList = exists
+        ? currentList.filter((id) => id !== lectureId)
+        : [...currentList, lectureId];
+      return {
+        ...prev,
+        completedLectureIds: nextList,
+        completedByStudent: {
+          ...prev.completedByStudent,
+          [stuId]: nextList,
+        },
+      };
+    });
+  }, []);
 
   const recordQuizAttempt = useCallback(
     (attempt: Omit<QuizAttempt, 'id'>) => {
-      const entry: QuizAttempt = { ...attempt, id: `att-${Date.now()}` };
-      setState((prev) => ({ ...prev, quizAttempts: [entry, ...prev.quizAttempts] }));
-      notify('Test submitted', `You scored ${attempt.score}/${attempt.total} (${attempt.percentage}%).`, 'success');
+      setState((prev) => {
+        const entry: QuizAttempt = {
+          ...attempt,
+          studentId: attempt.studentId || prev.activeStudentId,
+          id: `att-${Date.now()}`,
+        };
+        return { ...prev, quizAttempts: [entry, ...prev.quizAttempts] };
+      });
+      notify('Test submitted', `Scored ${attempt.score}/${attempt.total} (${attempt.percentage}%).`, 'success');
+    },
+    [notify]
+  );
+
+  const updateTeacherProfile = useCallback(
+    (patch: Partial<TeacherProfile>) => {
+      setState((prev) => {
+        const updated = { ...prev.teacherProfile, ...patch };
+        return {
+          ...prev,
+          teacherProfile: updated,
+          currentUser:
+            prev.currentUser?.role === 'teacher'
+              ? {
+                  ...prev.currentUser,
+                  name: updated.name,
+                  email: updated.email,
+                  subtitle: updated.specialization,
+                }
+              : prev.currentUser,
+        };
+      });
+      notify('Faculty profile updated', 'Saved in local browser storage.', 'success');
     },
     [notify]
   );
@@ -232,8 +291,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       setState((prev) => ({ ...prev, enquiries: [newEntry, ...prev.enquiries] }));
       notify(
-        'Enquiry saved (Demo)',
-        `Admission request for ${enquiry.studentName} added to Admin Enquiries.`,
+        'Enquiry saved (Interactive Demo)',
+        `Admission request for ${enquiry.studentName} is now visible in Admin Enquiries.`,
         'success'
       );
     },
@@ -260,25 +319,45 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const addStudent = useCallback(
-    (student: Omit<Student, 'id' | 'joinedDate'>) => {
+    (student: Omit<Student, 'id' | 'joinedDate'>): Student => {
       const created: Student = {
         ...student,
         id: `stu-${Date.now()}`,
         joinedDate: new Date().toISOString().slice(0, 10),
       };
-      setState((prev) => ({ ...prev, students: [created, ...prev.students] }));
+      setState((prev) => ({
+        ...prev,
+        students: [created, ...prev.students],
+        completedByStudent: { ...prev.completedByStudent, [created.id]: [] },
+      }));
       notify('Student added', `${student.name} enrolled in Class ${student.classLevel}.`, 'success');
+      return created;
     },
     [notify]
   );
 
   const updateStudent = useCallback(
     (id: string, patch: Partial<Student>) => {
-      setState((prev) => ({
-        ...prev,
-        students: prev.students.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-      }));
-      notify('Student updated', 'Changes saved to browser storage.', 'success');
+      setState((prev) => {
+        const nextStudents = prev.students.map((s) => (s.id === id ? { ...s, ...patch } : s));
+        const updatedStu = nextStudents.find((s) => s.id === id);
+        const shouldSyncCurrentUser =
+          updatedStu && prev.currentUser?.role === 'student' && prev.activeStudentId === id;
+        return {
+          ...prev,
+          students: nextStudents,
+          currentUser: shouldSyncCurrentUser
+            ? {
+                role: 'student',
+                name: updatedStu.name,
+                email: updatedStu.email,
+                subtitle: `Class ${updatedStu.classLevel} · ${updatedStu.board} Board`,
+                studentId: updatedStu.id,
+              }
+            : prev.currentUser,
+        };
+      });
+      notify('Student profile updated', 'Changes persisted in browser storage.', 'success');
     },
     [notify]
   );
@@ -289,16 +368,56 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         students: prev.students.map((s) => (s.id === id ? { ...s, active: !s.active } : s)),
       }));
-      notify('Account status changed', undefined, 'info');
+      notify('Student status updated', undefined, 'info');
+    },
+    [notify]
+  );
+
+  const addSubject = useCallback(
+    (subject: Omit<SubjectRecord, 'id'>) => {
+      const created: SubjectRecord = { ...subject, id: `subj-${Date.now()}` };
+      setState((prev) => ({ ...prev, subjects: [...prev.subjects, created] }));
+      notify('Subject added', `${subject.name} is now available across courses.`, 'success');
+    },
+    [notify]
+  );
+
+  const updateSubject = useCallback(
+    (id: string, patch: Partial<SubjectRecord>) => {
+      setState((prev) => {
+        const old = prev.subjects.find((s) => s.id === id);
+        const nextName = patch.name?.trim();
+        return {
+          ...prev,
+          subjects: prev.subjects.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+          courses:
+            old && nextName && nextName !== old.name
+              ? prev.courses.map((c) => (c.subject === old.name ? { ...c, subject: nextName } : c))
+              : prev.courses,
+        };
+      });
+      notify('Subject updated', 'Changes saved to browser storage.', 'success');
+    },
+    [notify]
+  );
+
+  const deleteSubject = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        subjects: prev.subjects.filter((s) => s.id !== id),
+      }));
+      notify('Subject removed', 'Existing courses retain their historical label.', 'info');
     },
     [notify]
   );
 
   const addCourse = useCallback(
-    (course: Omit<Course, 'id'>) => {
+    (course: Omit<Course, 'id'>): Course => {
       const created: Course = { ...course, id: `c-${Date.now()}` };
       setState((prev) => ({ ...prev, courses: [created, ...prev.courses] }));
       notify('Course created', `${course.title} added to catalog.`, 'success');
+      return created;
     },
     [notify]
   );
@@ -327,17 +446,37 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteCourse = useCallback(
     (id: string) => {
-      setState((prev) => ({ ...prev, courses: prev.courses.filter((c) => c.id !== id) }));
-      notify('Course deleted', undefined, 'info');
+      setState((prev) => ({
+        ...prev,
+        courses: prev.courses.filter((c) => c.id !== id),
+        lectures: prev.lectures.filter((l) => l.courseId !== id),
+        students: prev.students.map((s) => ({
+          ...s,
+          enrolledCourseIds: s.enrolledCourseIds.filter((cid) => cid !== id),
+        })),
+      }));
+      notify('Course deleted', 'Removed course and updated student enrollments.', 'info');
     },
     [notify]
   );
 
   const addLecture = useCallback(
-    (lecture: Omit<Lecture, 'id'>) => {
+    (lecture: Omit<Lecture, 'id'>): Lecture => {
       const created: Lecture = { ...lecture, id: `lec-${Date.now()}` };
       setState((prev) => ({ ...prev, lectures: [created, ...prev.lectures] }));
-      notify('Video lecture published', lecture.title, 'success');
+      notify('Lecture saved', lecture.title, 'success');
+      return created;
+    },
+    [notify]
+  );
+
+  const updateLecture = useCallback(
+    (id: string, patch: Partial<Lecture>) => {
+      setState((prev) => ({
+        ...prev,
+        lectures: prev.lectures.map((l) => (l.id === id ? { ...l, ...patch } : l)),
+      }));
+      notify('Lecture updated', 'Changes saved to browser storage.', 'success');
     },
     [notify]
   );
@@ -355,7 +494,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteLecture = useCallback(
     (id: string) => {
-      setState((prev) => ({ ...prev, lectures: prev.lectures.filter((l) => l.id !== id) }));
+      setState((prev) => {
+        const nextMap: Record<string, string[]> = {};
+        Object.entries(prev.completedByStudent).forEach(([sid, ids]) => {
+          nextMap[sid] = ids.filter((lid) => lid !== id);
+        });
+        return {
+          ...prev,
+          lectures: prev.lectures.filter((l) => l.id !== id),
+          completedLectureIds: prev.completedLectureIds.filter((lid) => lid !== id),
+          completedByStudent: nextMap,
+        };
+      });
       notify('Lecture removed', undefined, 'info');
     },
     [notify]
@@ -366,6 +516,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const created: LiveClass = { ...liveClass, id: `lc-${Date.now()}` };
       setState((prev) => ({ ...prev, liveClasses: [created, ...prev.liveClasses] }));
       notify('Live class scheduled', `${liveClass.title} on ${liveClass.date}.`, 'success');
+    },
+    [notify]
+  );
+
+  const updateLiveClass = useCallback(
+    (id: string, patch: Partial<LiveClass>) => {
+      setState((prev) => ({
+        ...prev,
+        liveClasses: prev.liveClasses.map((lc) => (lc.id === id ? { ...lc, ...patch } : lc)),
+      }));
+      notify('Live class updated', undefined, 'success');
     },
     [notify]
   );
@@ -397,7 +558,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         uploadedAt: new Date().toISOString().slice(0, 10),
       };
       setState((prev) => ({ ...prev, materials: [created, ...prev.materials] }));
-      notify('Study material uploaded (Simulated)', material.title, 'success');
+      notify('Study material added (Simulated)', material.title, 'success');
+    },
+    [notify]
+  );
+
+  const updateMaterial = useCallback(
+    (id: string, patch: Partial<StudyMaterial>) => {
+      setState((prev) => ({
+        ...prev,
+        materials: prev.materials.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+      }));
+      notify('Study material updated', undefined, 'success');
     },
     [notify]
   );
@@ -430,6 +602,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [notify]
   );
 
+  const updateQuiz = useCallback(
+    (id: string, patch: Partial<Quiz>) => {
+      setState((prev) => ({
+        ...prev,
+        quizzes: prev.quizzes.map((q) => (q.id === id ? { ...q, ...patch } : q)),
+      }));
+      notify('Online test updated', undefined, 'success');
+    },
+    [notify]
+  );
+
   const deleteQuiz = useCallback(
     (id: string) => {
       setState((prev) => ({ ...prev, quizzes: prev.quizzes.filter((q) => q.id !== id) }));
@@ -447,42 +630,65 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const resetDemoData = useCallback(() => {
-    window.localStorage.removeItem(STORAGE_KEY);
-    setState(DEFAULT_STATE);
-    notify('Demo data reset', 'All sample courses, students, and enquiries restored.', 'info');
+    const fresh = lmsRepository.reset();
+    setState(fresh);
+    notify('Demo data reset', 'Original sample courses, students, and progress restored.', 'info');
   }, [notify]);
 
   return (
     <LMSContext.Provider
       value={{
-        ...state,
+        subjects: state.subjects,
+        courses: state.courses,
+        lectures: state.lectures,
+        liveClasses: state.liveClasses,
+        materials: state.materials,
+        quizzes: state.quizzes,
+        students: state.students,
+        enquiries: state.enquiries,
+        settings: state.settings,
+        teacherProfile: state.teacherProfile,
+        activeStudentId: state.activeStudentId,
+        activeStudent,
+        completedLectureIds,
+        quizAttempts,
+        currentUser: state.currentUser,
         toasts,
         loginAsRole,
+        setActiveStudentId,
         logout,
         notify,
         dismissToast,
         toggleLectureComplete,
         recordQuizAttempt,
+        updateTeacherProfile,
         addEnquiry,
         updateEnquiryStatus,
         deleteEnquiry,
         addStudent,
         updateStudent,
         toggleStudentActive,
+        addSubject,
+        updateSubject,
+        deleteSubject,
         addCourse,
         updateCourse,
         toggleCoursePublished,
         deleteCourse,
         addLecture,
+        updateLecture,
         toggleLecturePublished,
         deleteLecture,
         addLiveClass,
+        updateLiveClass,
         updateLiveClassStatus,
         deleteLiveClass,
         addMaterial,
+        updateMaterial,
         toggleMaterialPublished,
         deleteMaterial,
         addQuiz,
+        updateQuiz,
         deleteQuiz,
         updateSettings,
         resetDemoData,

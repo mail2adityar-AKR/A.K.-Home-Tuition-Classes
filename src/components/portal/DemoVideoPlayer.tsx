@@ -1,20 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   Lock,
-  Pause,
-  Play,
   RotateCcw,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
+import { parseVideoSource } from '../../services/lmsRepository';
 import type { Lecture } from '../../types/lms';
 import { BrandImage } from '../common/UI';
 
 interface DemoVideoPlayerProps {
   lecture: Lecture;
+  isLocked: boolean;
   completed: boolean;
   onToggleComplete: () => void;
   onPrev?: () => void;
@@ -24,22 +25,9 @@ interface DemoVideoPlayerProps {
   onRequestEnroll: () => void;
 }
 
-function parseDurationSeconds(dur: string): number {
-  const parts = dur.split(':').map(Number);
-  if (parts.length === 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
-    return parts[0] * 60 + parts[1];
-  }
-  return 1200;
-}
-
-function formatSeconds(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
 export const DemoVideoPlayer: React.FC<DemoVideoPlayerProps> = ({
   lecture,
+  isLocked,
   completed,
   onToggleComplete,
   onPrev,
@@ -48,191 +36,209 @@ export const DemoVideoPlayer: React.FC<DemoVideoPlayerProps> = ({
   hasNext,
   onRequestEnroll,
 }) => {
-  const totalSeconds = parseDurationSeconds(lecture.duration);
-  const [playing, setPlaying] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const [muted, setMuted] = useState(false);
-  const [speed, setSpeed] = useState<1 | 1.25 | 1.5 | 2>(1);
+  const [mediaError, setMediaError] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
+  const [slideIdx, setSlideIdx] = useState(0);
 
   useEffect(() => {
-    setPlaying(false);
-    setElapsed(0);
-  }, [lecture.id]);
+    setMediaError(false);
+    setSlideIdx(0);
+  }, [lecture.id, lecture.videoUrl]);
 
-  useEffect(() => {
-    if (!playing || lecture.locked) return;
-    const timer = window.setInterval(() => {
-      setElapsed((prev) => {
-        if (prev + speed >= totalSeconds) {
-          setPlaying(false);
-          return totalSeconds;
-        }
-        return prev + speed;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [playing, lecture.locked, totalSeconds, speed]);
+  const parsed = useMemo(() => parseVideoSource(lecture.videoUrl), [lecture.videoUrl]);
 
-  const progressPct = totalSeconds > 0 ? Math.min(100, (elapsed / totalSeconds) * 100) : 0;
-  const isDirectVideoUrl =
-    /^https?:\/\/.+\.(mp4|webm|ogg)(\?.*)?$/i.test(lecture.videoUrl.trim());
+  const renderStage = () => {
+    if (isLocked) {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center text-center p-6 bg-slate-900 text-white">
+          <div className="w-12 h-12 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center mb-3">
+            <Lock className="w-5 h-5 text-amber-warm-400" />
+          </div>
+          <h3 className="text-lg font-bold">Lesson Locked — Course Not Assigned</h3>
+          <p className="text-xs text-slate-300 mt-1.5 max-w-md leading-relaxed">
+            This lecture belongs to a course not currently assigned to the active student account.
+            Assign the course in Admin Demo (Manage Students) or enquire to unlock.
+          </p>
+          <button
+            type="button"
+            onClick={onRequestEnroll}
+            className="mt-4 px-5 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg transition-colors cursor-pointer"
+          >
+            Enquire to Unlock Batch
+          </button>
+        </div>
+      );
+    }
 
-  const activePointIdx =
-    lecture.keyPoints.length > 0
-      ? Math.min(
-          lecture.keyPoints.length - 1,
-          Math.floor((progressPct / 100) * lecture.keyPoints.length)
-        )
-      : 0;
+    if (parsed.kind === 'invalid') {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center text-center p-6 bg-slate-950 text-white">
+          <AlertTriangle className="w-9 h-9 text-amber-warm-400 mb-3" />
+          <h3 className="text-base sm:text-lg font-bold">Video Cannot Be Loaded</h3>
+          <p className="text-xs text-slate-300 mt-1.5 max-w-md leading-relaxed">{parsed.reason}</p>
+          {parsed.originalUrl && (
+            <p className="mt-3 px-3 py-1.5 bg-slate-900 border border-slate-800 rounded text-[11px] font-mono text-slate-400 max-w-full truncate">
+              {parsed.originalUrl}
+            </p>
+          )}
+        </div>
+      );
+    }
+
+    if (parsed.kind === 'direct') {
+      if (mediaError) {
+        return (
+          <div className="w-full h-full flex flex-col items-center justify-center text-center p-6 bg-slate-950 text-white">
+            <AlertTriangle className="w-9 h-9 text-red-400 mb-3" />
+            <h3 className="text-base sm:text-lg font-bold">Unable to Play Video File</h3>
+            <p className="text-xs text-slate-300 mt-1.5 max-w-md leading-relaxed">
+              Your browser could not load or decode this video URL. The server may be unreachable,
+              blocked by CORS, or the file format is unsupported.
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMediaError(false);
+                  setRetryToken((n) => n + 1);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-royal-600 hover:bg-royal-700 rounded-lg cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Retry Video
+              </button>
+              <a
+                href={parsed.src}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 rounded-lg"
+              >
+                Open Link Directly
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <video
+          key={`${lecture.id}-${retryToken}`}
+          src={parsed.src}
+          poster={lecture.thumbnail}
+          controls
+          playsInline
+          preload="metadata"
+          onError={() => setMediaError(true)}
+          className="w-full h-full object-contain bg-black"
+        />
+      );
+    }
+
+    if (parsed.kind === 'youtube' || parsed.kind === 'vimeo') {
+      return (
+        <iframe
+          key={`${lecture.id}-${retryToken}`}
+          src={parsed.embedUrl}
+          title={lecture.title}
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          allowFullScreen
+          className="w-full h-full border-0 bg-black"
+        />
+      );
+    }
+
+    // Honest Demo Notes / Lesson Slide Preview (No fake streaming timer!)
+    const totalSlides = Math.max(1, lecture.keyPoints.length);
+    const activePoint = lecture.keyPoints[slideIdx] || lecture.description;
+
+    return (
+      <div className="relative w-full h-full bg-slate-900">
+        <BrandImage
+          src={lecture.thumbnail}
+          alt={lecture.title}
+          className="w-full h-full object-cover opacity-25"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-900/75 to-slate-950/60 flex flex-col justify-between p-5 sm:p-7">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-amber-warm-300">
+              <BookOpen className="w-3.5 h-3.5" />
+              Lesson Slide Preview · Video Hosting Not Connected
+            </span>
+            <span className="font-mono text-slate-300 tabular-nums">
+              Planned Duration: {lecture.duration}
+            </span>
+          </div>
+
+          <div className="max-w-xl mx-auto w-full text-center space-y-3 my-auto">
+            <p className="text-[11px] font-medium text-slate-300">
+              Key Concept {slideIdx + 1} of {totalSlides}
+            </p>
+            <h3 className="text-lg sm:text-2xl font-bold text-white leading-snug">
+              {lecture.title}
+            </h3>
+            <div className="bg-slate-900/85 border border-slate-700 rounded-xl px-5 py-3.5 text-xs sm:text-sm text-emerald-100 leading-relaxed">
+              {activePoint}
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Paste a direct MP4, YouTube, or Vimeo URL in Admin/Teacher → Video Lectures for real
+              video playback.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              disabled={slideIdx === 0}
+              onClick={() => setSlideIdx((i) => Math.max(0, i - 1))}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              Prev Slide
+            </button>
+            <div className="flex items-center gap-1.5">
+              {Array.from({ length: totalSlides }).map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  aria-label={`View key concept ${idx + 1}`}
+                  onClick={() => setSlideIdx(idx)}
+                  className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                    idx === slideIdx ? 'w-6 bg-royal-400' : 'w-2 bg-slate-600 hover:bg-slate-500'
+                  }`}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={slideIdx >= totalSlides - 1}
+              onClick={() => setSlideIdx((i) => Math.min(totalSlides - 1, i + 1))}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              Next Slide
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-      {/* Player Canvas */}
-      <div className="relative aspect-video bg-slate-900 overflow-hidden">
-        {lecture.locked ? (
-          <div className="w-full h-full flex flex-col items-center justify-center text-center p-6 bg-slate-900 text-white">
-            <div className="w-12 h-12 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center mb-3">
-              <Lock className="w-5 h-5 text-amber-warm-400" />
-            </div>
-            <h3 className="text-lg font-bold">Lesson Locked — Course Not Enrolled</h3>
-            <p className="text-xs text-slate-300 mt-1.5 max-w-md leading-relaxed">
-              This recorded lecture belongs to an additional subject batch. Contact A.K. Home
-              Tuition Classes to unlock full access.
-            </p>
-            <button
-              type="button"
-              onClick={onRequestEnroll}
-              className="mt-4 px-5 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg transition-colors cursor-pointer"
-            >
-              Enquire to Unlock Batch
-            </button>
-          </div>
-        ) : isDirectVideoUrl ? (
-          <video
-            src={lecture.videoUrl}
-            poster={lecture.thumbnail}
-            controls
-            className="w-full h-full object-contain bg-black"
-          />
-        ) : (
-          <>
-            <BrandImage
-              src={lecture.thumbnail}
-              alt={lecture.title}
-              className="w-full h-full object-cover opacity-35"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/55 to-slate-950/40 flex flex-col justify-between p-5 sm:p-7">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-[11px] font-medium text-amber-warm-300">
-                    Sample Demo Media Player · Simulated Recorded Playback
-                  </p>
-                  <p className="text-xs text-slate-300 mt-0.5">{lecture.chapterTitle}</p>
-                </div>
-                <span className="text-xs font-mono text-slate-200 tabular-nums">
-                  {formatSeconds(elapsed)} / {lecture.duration}
-                </span>
-              </div>
+      <div className="relative aspect-video bg-slate-900 overflow-hidden">{renderStage()}</div>
 
-              {/* Dynamic Chalkboard / Slide Preview */}
-              <div className="max-w-xl mx-auto w-full text-center">
-                <p className="text-lg sm:text-2xl font-bold text-white leading-snug">
-                  {lecture.title}
-                </p>
-                {lecture.keyPoints[activePointIdx] && (
-                  <p className="mt-3 text-xs sm:text-sm text-emerald-200 bg-slate-900/70 border border-slate-700/80 rounded-lg px-4 py-2.5 inline-block">
-                    Key Topic: {lecture.keyPoints[activePointIdx]}
-                  </p>
-                )}
-                <div className="mt-5">
-                  <button
-                    type="button"
-                    onClick={() => setPlaying((p) => !p)}
-                    aria-label={playing ? 'Pause lecture' : 'Play lecture'}
-                    className="w-14 h-14 rounded-full bg-royal-600 hover:bg-royal-500 text-white inline-flex items-center justify-center shadow-xl transition-transform active:scale-95 cursor-pointer"
-                  >
-                    {playing ? (
-                      <Pause className="w-6 h-6" />
-                    ) : (
-                      <Play className="w-6 h-6 ml-0.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Bottom Controls */}
-              <div className="space-y-2.5">
-                <input
-                  type="range"
-                  min={0}
-                  max={totalSeconds}
-                  value={elapsed}
-                  aria-label="Seek lecture timeline"
-                  onChange={(e) => setElapsed(Number(e.target.value))}
-                  className="w-full h-1.5 accent-royal-500 cursor-pointer"
-                />
-                <div className="flex items-center justify-between gap-3 text-xs text-slate-200">
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setPlaying((p) => !p)}
-                      className="hover:text-white cursor-pointer flex items-center gap-1"
-                    >
-                      {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                      <span>{playing ? 'Pause' : 'Play'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setElapsed(0);
-                        setPlaying(false);
-                      }}
-                      className="hover:text-white cursor-pointer"
-                      aria-label="Restart lecture"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMuted((m) => !m)}
-                      className="hover:text-white cursor-pointer"
-                      aria-label={muted ? 'Unmute' : 'Mute'}
-                    >
-                      {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-400">Speed</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSpeed((s) => (s === 1 ? 1.25 : s === 1.25 ? 1.5 : s === 1.5 ? 2 : 1))
-                      }
-                      className="font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
-                    >
-                      {speed}x
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Metadata & Action Bar */}
       <div className="p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-medium text-slate-500">
-              {lecture.chapterTitle} · Taught by {lecture.teacher} ·{' '}
+              {lecture.chapterTitle} · {lecture.teacher} ·{' '}
               <span className="font-mono tabular-nums">{lecture.duration}</span>
             </p>
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1">{lecture.title}</h2>
           </div>
 
-          {!lecture.locked && (
+          {!isLocked && (
             <button
               type="button"
               onClick={onToggleComplete}
@@ -252,7 +258,7 @@ export const DemoVideoPlayer: React.FC<DemoVideoPlayerProps> = ({
 
         {lecture.keyPoints.length > 0 && (
           <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-4">
-            <p className="text-xs font-semibold text-slate-900 mb-2">What’s Covered in This Lecture</p>
+            <p className="text-xs font-semibold text-slate-900 mb-2">Lesson Key Points</p>
             <ul className="space-y-1.5 text-xs text-slate-600">
               {lecture.keyPoints.map((kp) => (
                 <li key={kp} className="flex items-start gap-2">
@@ -264,7 +270,7 @@ export const DemoVideoPlayer: React.FC<DemoVideoPlayerProps> = ({
           </div>
         )}
 
-        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             disabled={!hasPrev}

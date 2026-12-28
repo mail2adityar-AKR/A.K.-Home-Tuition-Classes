@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Edit2, Plus, Search } from 'lucide-react';
+import { Edit2, ExternalLink, Plus, Search, Users } from 'lucide-react';
 import { useLMS } from '../../../context/LMSContext';
+import { isValidPhone } from '../../../services/lmsRepository';
 import type { BoardType, Student } from '../../../types/lms';
-import { Modal, StatusLabel } from '../../common/UI';
+import { EmptyState, Modal, StatusLabel } from '../../common/UI';
 
 export const StudentsManager: React.FC = () => {
-  const { students, courses, addStudent, updateStudent, toggleStudentActive } = useLMS();
+  const { students, courses, addStudent, updateStudent, toggleStudentActive, loginAsRole } =
+    useLMS();
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
+  const [formError, setFormError] = useState('');
 
   const [form, setForm] = useState<{
     name: string;
@@ -44,6 +47,7 @@ export const StudentsManager: React.FC = () => {
 
   const openAdd = () => {
     setEditing(null);
+    setFormError('');
     setForm({
       name: '',
       parentName: '',
@@ -59,6 +63,7 @@ export const StudentsManager: React.FC = () => {
 
   const openEdit = (s: Student) => {
     setEditing(s);
+    setFormError('');
     setForm({
       name: s.name,
       parentName: s.parentName,
@@ -74,7 +79,15 @@ export const StudentsManager: React.FC = () => {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) return;
+    if (!form.name.trim()) {
+      setFormError('Student name is required.');
+      return;
+    }
+    if (form.phone.trim() && !isValidPhone(form.phone)) {
+      setFormError('Enter a valid 10-digit phone number.');
+      return;
+    }
+    setFormError('');
     if (editing) {
       updateStudent(editing.id, form);
     } else {
@@ -98,7 +111,8 @@ export const StudentsManager: React.FC = () => {
         <div>
           <h2 className="text-xl font-bold text-slate-900">Manage Students</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Add, edit, assign courses, and activate or deactivate student demo accounts.
+            Assign courses to any student here — they unlock immediately inside that student’s
+            Student Portal view.
           </p>
         </div>
         <button
@@ -124,73 +138,99 @@ export const StudentsManager: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-        <table className="w-full text-left border-collapse min-w-[780px]">
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-              <th className="px-5 py-3.5">Student</th>
-              <th className="px-4 py-3.5">Class & Board</th>
-              <th className="px-4 py-3.5">Parent & Phone</th>
-              <th className="px-4 py-3.5">Mode</th>
-              <th className="px-4 py-3.5">Courses</th>
-              <th className="px-4 py-3.5">Status</th>
-              <th className="px-5 py-3.5 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-sm">
-            {filtered.map((s) => (
-              <tr key={s.id} className="hover:bg-slate-50/70">
-                <td className="px-5 py-3.5">
-                  <p className="font-semibold text-slate-900">{s.name}</p>
-                  <p className="text-xs text-slate-500">{s.email}</p>
-                </td>
-                <td className="px-4 py-3.5 text-xs text-slate-700">
-                  Class {s.classLevel} · {s.board}
-                </td>
-                <td className="px-4 py-3.5 text-xs text-slate-700">
-                  <div>{s.parentName}</div>
-                  <div className="text-slate-500 tabular-nums">{s.phone}</div>
-                </td>
-                <td className="px-4 py-3.5 text-xs text-slate-700">{s.mode}</td>
-                <td className="px-4 py-3.5 text-xs font-mono tabular-nums text-slate-700">
-                  {s.enrolledCourseIds.length} assigned
-                </td>
-                <td className="px-4 py-3.5">
-                  <StatusLabel
-                    label={s.active ? 'Active' : 'Inactive'}
-                    tone={s.active ? 'success' : 'danger'}
-                  />
-                </td>
-                <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                  <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(s)}
-                      className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-                      aria-label={`Edit ${s.name}`}
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleStudentActive(s.id)}
-                      className="px-2.5 py-1 text-xs font-semibold border border-slate-200 rounded-md hover:bg-slate-100 text-slate-700 cursor-pointer"
-                    >
-                      {s.active ? 'Deactivate' : 'Activate'}
-                    </button>
-                  </div>
-                </td>
+      {filtered.length === 0 ? (
+        <EmptyState
+          icon={<Users className="w-5 h-5" />}
+          title="No matching students"
+          description={`No students match “${search}”. Clear your search or add a new student.`}
+          action={
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="px-4 py-2 text-xs font-semibold text-white bg-royal-600 rounded-lg cursor-pointer"
+            >
+              Clear Search
+            </button>
+          }
+        />
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[820px]">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                <th className="px-5 py-3.5">Student</th>
+                <th className="px-4 py-3.5">Class & Board</th>
+                <th className="px-4 py-3.5">Parent & Phone</th>
+                <th className="px-4 py-3.5">Mode</th>
+                <th className="px-4 py-3.5">Courses</th>
+                <th className="px-4 py-3.5">Status</th>
+                <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filtered.map((s) => (
+                <tr key={s.id} className="hover:bg-slate-50/70">
+                  <td className="px-5 py-3.5">
+                    <p className="font-semibold text-slate-900">{s.name}</p>
+                    <p className="text-xs text-slate-500">{s.email}</p>
+                  </td>
+                  <td className="px-4 py-3.5 text-xs text-slate-700">
+                    Class {s.classLevel} · {s.board}
+                  </td>
+                  <td className="px-4 py-3.5 text-xs text-slate-700">
+                    <div>{s.parentName}</div>
+                    <div className="text-slate-500 tabular-nums">{s.phone}</div>
+                  </td>
+                  <td className="px-4 py-3.5 text-xs text-slate-700">{s.mode}</td>
+                  <td className="px-4 py-3.5 text-xs font-mono tabular-nums text-slate-700">
+                    {s.enrolledCourseIds.length} assigned
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <StatusLabel
+                      label={s.active ? 'Active' : 'Inactive'}
+                      tone={s.active ? 'success' : 'danger'}
+                    />
+                  </td>
+                  <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => loginAsRole('student', s.id)}
+                        title="Open Student Portal as this student"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-royal-700 bg-royal-50 hover:bg-royal-100 rounded-md cursor-pointer"
+                      >
+                        Preview
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(s)}
+                        className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                        aria-label={`Edit ${s.name}`}
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleStudentActive(s.id)}
+                        className="px-2.5 py-1 text-xs font-semibold border border-slate-200 rounded-md hover:bg-slate-100 text-slate-700 cursor-pointer"
+                      >
+                        {s.active ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editing ? 'Edit Student' : 'Add New Student (Demo)'}
-        subtitle="Changes are saved locally in browser storage."
+        subtitle="Changes persist locally and sync directly with Student Portal."
       >
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -298,6 +338,8 @@ export const StudentsManager: React.FC = () => {
               ))}
             </div>
           </div>
+
+          {formError && <p className="text-xs font-medium text-red-600">{formError}</p>}
 
           <div className="flex justify-end gap-2 pt-2">
             <button

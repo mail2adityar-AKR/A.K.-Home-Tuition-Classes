@@ -13,6 +13,7 @@ import {
   PanelLeftOpen,
   PlayCircle,
   Settings,
+  User,
   Users,
   X,
 } from 'lucide-react';
@@ -26,7 +27,11 @@ import {
   VideosManager,
 } from './admin/ContentManagers';
 import { CoursesManager } from './admin/CoursesManager';
-import { EnquiriesManager, SettingsManager } from './admin/EnquiriesAndSettings';
+import {
+  EnquiriesManager,
+  SettingsManager,
+  TeacherProfilePanel,
+} from './admin/EnquiriesAndSettings';
 import { StudentsManager } from './admin/StudentsManager';
 
 type AdminTab =
@@ -39,13 +44,15 @@ type AdminTab =
   | 'materials'
   | 'tests'
   | 'enquiries'
-  | 'settings';
+  | 'settings'
+  | 'profile';
 
 interface NavDef {
   id: AdminTab;
   label: string;
   icon: React.ReactNode;
   adminOnly?: boolean;
+  teacherOnly?: boolean;
 }
 
 const ALL_NAV: NavDef[] = [
@@ -58,7 +65,8 @@ const ALL_NAV: NavDef[] = [
   { id: 'materials', label: 'Study Materials', icon: <FileText className="w-4 h-4 shrink-0" /> },
   { id: 'tests', label: 'Online Tests', icon: <ClipboardCheck className="w-4 h-4 shrink-0" /> },
   { id: 'enquiries', label: 'Admission Enquiries', icon: <Inbox className="w-4 h-4 shrink-0" />, adminOnly: true },
-  { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4 shrink-0" /> },
+  { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4 shrink-0" />, adminOnly: true },
+  { id: 'profile', label: 'My Profile', icon: <User className="w-4 h-4 shrink-0" />, teacherOnly: true },
 ];
 
 export const AdminPortal: React.FC<{ role: 'admin' | 'teacher' }> = ({ role }) => {
@@ -67,11 +75,16 @@ export const AdminPortal: React.FC<{ role: 'admin' | 'teacher' }> = ({ role }) =
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const navItems = role === 'admin' ? ALL_NAV : ALL_NAV.filter((item) => !item.adminOnly);
+  const navItems = ALL_NAV.filter((item) => {
+    if (role === 'admin') return !item.teacherOnly;
+    return !item.adminOnly;
+  });
+
   const newEnquiryCount = enquiries.filter((e) => e.status === 'New').length;
 
   const go = (next: string) => {
-    setTab(next as AdminTab);
+    const allowed = navItems.some((n) => n.id === next);
+    setTab((allowed ? next : 'dashboard') as AdminTab);
     setMobileOpen(false);
   };
 
@@ -84,7 +97,7 @@ export const AdminPortal: React.FC<{ role: 'admin' | 'teacher' }> = ({ role }) =
               {CONTACT_INFO.shortName}
             </p>
             <p className="text-[11px] text-amber-warm-400 truncate">
-              {role === 'admin' ? 'Admin Panel · Demo' : 'Teacher Portal · Demo'}
+              {role === 'admin' ? 'Admin Panel · Interactive Demo' : 'Teacher Portal · Restricted'}
             </p>
           </div>
         )}
@@ -160,8 +173,7 @@ export const AdminPortal: React.FC<{ role: 'admin' | 'teacher' }> = ({ role }) =
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      {/* Desktop Sidebar */}
+    <div className="min-h-screen bg-slate-50 flex overflow-x-hidden">
       <aside
         className={`hidden lg:block sticky top-0 h-screen shrink-0 transition-[width] duration-200 ${
           collapsed ? 'w-[72px]' : 'w-64'
@@ -170,7 +182,6 @@ export const AdminPortal: React.FC<{ role: 'admin' | 'teacher' }> = ({ role }) =
         {renderSidebar(false)}
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-slate-900/50" onClick={() => setMobileOpen(false)} />
@@ -178,7 +189,6 @@ export const AdminPortal: React.FC<{ role: 'admin' | 'teacher' }> = ({ role }) =
         </div>
       )}
 
-      {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -191,10 +201,12 @@ export const AdminPortal: React.FC<{ role: 'admin' | 'teacher' }> = ({ role }) =
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <p className="text-xs text-slate-500 truncate">
-                {role === 'admin' ? 'Admin Panel' : 'Teacher Workspace'} · Demo Mode
+              <p className="text-[11px] font-semibold text-amber-warm-700 truncate">
+                {role === 'admin'
+                  ? 'Interactive Demo · Simulated Admin Access'
+                  : 'Interactive Demo · Restricted Teacher View'}
               </p>
-              <h1 className="text-base font-bold text-slate-900 truncate">
+              <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
                 {navItems.find((i) => i.id === tab)?.label}
               </h1>
             </div>
@@ -218,14 +230,15 @@ export const AdminPortal: React.FC<{ role: 'admin' | 'teacher' }> = ({ role }) =
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {tab === 'dashboard' && <AdminOverview role={role} onJump={go} />}
           {tab === 'students' && role === 'admin' && <StudentsManager />}
-          {tab === 'courses' && <CoursesManager mode="courses" />}
-          {tab === 'subjects' && role === 'admin' && <CoursesManager mode="subjects" />}
+          {tab === 'courses' && <CoursesManager mode="courses" role={role} />}
+          {tab === 'subjects' && role === 'admin' && <CoursesManager mode="subjects" role="admin" />}
           {tab === 'videos' && <VideosManager />}
           {tab === 'live' && <LiveClassesManager />}
           {tab === 'materials' && <MaterialsManager />}
           {tab === 'tests' && <QuizzesManager />}
           {tab === 'enquiries' && role === 'admin' && <EnquiriesManager />}
-          {tab === 'settings' && <SettingsManager />}
+          {tab === 'settings' && role === 'admin' && <SettingsManager />}
+          {tab === 'profile' && role === 'teacher' && <TeacherProfilePanel />}
         </main>
       </div>
     </div>

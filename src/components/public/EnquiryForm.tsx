@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Send } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { isValidPhone } from '../../services/lmsRepository';
 import type { BoardType } from '../../types/lms';
 
 interface EnquiryFormProps {
@@ -35,6 +36,10 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
     e.preventDefault();
     if (!studentName.trim() || !parentName.trim() || !phone.trim()) {
       setError('Please enter student name, parent name, and phone number.');
+      return;
+    }
+    if (!isValidPhone(phone)) {
+      setError('Please enter a valid 10-digit phone number (e.g., +91 98350 11201).');
       return;
     }
     setError('');
@@ -150,7 +155,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
 
       <div>
         <label className="block text-xs font-semibold text-slate-700 mb-1.5">Preferred Mode</label>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           {(['Online Classes', 'Home Tuition (Patna)', 'Both'] as const).map((mode) => (
             <button
               key={mode}
