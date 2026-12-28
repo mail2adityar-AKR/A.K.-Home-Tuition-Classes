@@ -1,0 +1,6 @@
+{
+  "name": "A.K. Home Tuition Classes",
+  "description": "Online coaching platform, student learning portal, and administration dashboard demo for A.K. Home Tuition Classes, Phulwari Sharif, Patna, Bihar (Class 1–10 CBSE, ICSE & Bihar Board).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
